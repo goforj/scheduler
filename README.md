@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-237-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-260-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -140,7 +140,8 @@ Use [`NewCacheLocker`](#newcachelocker) with a [GoForj Cache driver](https://git
 that supports owner-aware leases. Configure each scheduler instance to use
 the same shared backend and cache prefix, give the job the same explicit name,
 and choose a lease TTL longer than the expected job runtime. The in-memory
-driver coordinates jobs within one process when they share a store.
+driver coordinates jobs within one process when they share a store. On first
+use, shared stores are checked with a disposable ownership probe.
 
 If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
 use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
@@ -150,7 +151,7 @@ use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlapp
 - A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
 - `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. A listed next run is the next trigger and may be filtered.
 - Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
-- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Use Scheduler job events to observe the manual run's result.
+- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result, a job-lock rejection, or an admission timeout.
 
 ## Runnable examples
 
@@ -178,7 +179,7 @@ The test suite checks that they build.
 | **Lifecycle** | [Shutdown](#shutdown) · [Start](#start) · [Stop](#stop) |
 | **Locking** | [Lock](#lock) · [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
 | **Metadata** | [Admin](#admin) · [JobMetadata](#jobmetadata) · [JobsInfo](#jobsinfo) · [ListSchedules](#listschedules) · [Name](#name) · [PauseSchedule](#pauseschedule) · [RestartSchedule](#restartschedule) · [ResumeSchedule](#resumeschedule) |
-| **Other** | [LockAcquire](#lockacquire) · [LockRelease](#lockrelease) · [NewJobBuilder](#newjobbuilder) · [WithTaskContextDecorator](#withtaskcontextdecorator) |
+| **Other** | [NewJobBuilder](#newjobbuilder) · [WithTaskContextDecorator](#withtaskcontextdecorator) |
 | **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) |
 | **State management** | [RetainState](#retainstate) |
 | **Triggers** | [Cron](#cron) · [Do](#do) |
@@ -663,8 +664,8 @@ scheduler.New().OnSuccess(func(context.Context) {}).Daily()
 
 ### <a id="gocronscheduler"></a>GocronScheduler
 
-GocronScheduler returns the underlying gocron scheduler for advanced integration.
-Prefer the fluent scheduler API for typical use-cases.
+GocronScheduler exposes the native scheduler API for advanced integration.
+A job replaced through Update becomes a native job and loses its fluent execution policy.
 
 ## Intervals
 
@@ -926,7 +927,8 @@ _ = lock.Unlock(context.Background())
 
 NewCacheLocker creates a CacheLocker with a cache lock client and TTL.
 The client must expose an owner-aware store or implement its acquisition
-and release operations directly. Legacy GoForj in-memory stores also work.
+and release operations directly. In-memory stores coordinate within one process.
+On first use, shared stores are checked with a disposable lease.
 The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -1018,21 +1020,14 @@ PauseSchedule pauses a schedule by id.
 RestartSchedule queues one immediate run of the selected job. For Scheduler
 jobs, this run bypasses pauses and calendar filters without changing them.
 Global execution limits and job locks still apply. The request expires if
-the scheduler cannot admit it within one minute.
+the scheduler cannot admit it within one minute. Check job events for
+the job-lock rejection or admission timeout.
 
 ### <a id="resumeschedule"></a>ResumeSchedule
 
 ResumeSchedule resumes a paused schedule by id.
 
 ## Other
-
-### <a id="lockacquire"></a>LockAcquire
-
-LockAcquire writes the owner while holding the memory lease guard.
-
-### <a id="lockrelease"></a>LockRelease
-
-LockRelease deletes a lease only when the memory store still holds its owner.
 
 ### <a id="newjobbuilder"></a>NewJobBuilder
 
@@ -1164,3 +1159,7 @@ Cache lock adapters require an owner-aware backend or an in-process memory
 store. Redis clients and their credentials must support `EVAL`. For another backend, supply an
 owner-aware `gocron.Locker`. Quiesce older Scheduler processes before rolling
 out this change so an earlier process cannot release a newer owner's lease.
+
+Manual runs register a one-time native job and inherit global job options. If
+you set a fixed global start date, use `gocron.WithStartDateTimePast` so manual
+runs can be registered after that date passes.

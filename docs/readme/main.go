@@ -145,7 +145,7 @@ func parseFuncs(root string) ([]*FuncDoc, error) {
 				continue
 			}
 
-			if !ast.IsExported(fn.Name.Name) {
+			if !ast.IsExported(fn.Name.Name) || !publicReceiver(fn) {
 				continue
 			}
 
@@ -176,6 +176,19 @@ func parseFuncs(root string) ([]*FuncDoc, error) {
 	}
 
 	return out, nil
+}
+
+// publicReceiver excludes implementation methods whose types cannot be named by callers.
+func publicReceiver(fn *ast.FuncDecl) bool {
+	if fn.Recv == nil {
+		return true
+	}
+	receiver := fn.Recv.List[0].Type
+	if pointer, ok := receiver.(*ast.StarExpr); ok {
+		receiver = pointer.X
+	}
+	name, ok := receiver.(*ast.Ident)
+	return ok && name.IsExported()
 }
 
 func extractGroup(group *ast.CommentGroup) string {
