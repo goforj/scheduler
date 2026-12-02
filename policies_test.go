@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/goforj/cache"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,9 +63,17 @@ func TestOncePerOccurrenceCoordinatesReplicas(t *testing.T) {
 	require.Equal(t, JobFailed, receive(t, events).Type)
 }
 
+// nativePolicyScheduler exposes errors reported to native gocron listeners.
+func nativePolicyScheduler() (*Scheduler, <-chan error) {
+	events := make(chan error, 2)
+	return New(gocron.WithGlobalJobOptions(gocron.WithEventListeners(gocron.AfterJobRunsWithError(
+		func(_ uuid.UUID, _ string, err error) { events <- err },
+	)))), events
+}
+
 // TestRunIfIsEvaluatedPerRun verifies short-circuiting, live values, and manual safety checks.
 func TestRunIfIsEvaluatedPerRun(t *testing.T) {
-	s := New()
+	s, native := nativePolicyScheduler()
 	t.Cleanup(func() { require.NoError(t, s.Stop()) })
 	events := make(chan JobEvent, 6)
 	s.Observe(JobObserverFunc(func(_ context.Context, e JobEvent) { events <- e }))
@@ -93,6 +103,7 @@ func TestRunIfIsEvaluatedPerRun(t *testing.T) {
 	event := receive(t, events)
 	require.Equal(t, string(JobSkipCondition), event.Reason)
 	require.ErrorIs(t, event.Error, expected)
+	require.ErrorIs(t, receive(t, native), expected)
 
 	backendDown.Store(false)
 	require.NoError(t, job.Job().RunNow())
@@ -112,7 +123,7 @@ func (s faultPolicyStore) Add(context.Context, string, []byte, time.Duration) (b
 func TestPolicyValidationAndClaimErrors(t *testing.T) {
 	ctx := context.Background()
 	store := cache.NewMemoryStore(ctx)
-	s := New()
+	s, native := nativePolicyScheduler()
 	t.Cleanup(func() { require.NoError(t, s.Stop()) })
 	key := func(context.Context) (string, error) { return "date", nil }
 	task := func(context.Context) error { return nil }
@@ -146,6 +157,7 @@ func TestPolicyValidationAndClaimErrors(t *testing.T) {
 	event := receive(t, events)
 	require.Equal(t, string(JobSkipOccurrence), event.Reason)
 	require.ErrorIs(t, event.Error, backendErr)
+	require.ErrorIs(t, receive(t, native), backendErr)
 }
 
 // TestSharedPausePropagatesAcrossSchedulers verifies pause, status, manual override, and resume.
@@ -192,7 +204,8 @@ func (s failingPauseStore) SetPaused(context.Context, bool) error { return s.err
 // TestSharedPauseFailureDoesNotStartWork verifies visibility and fail-closed dispatch.
 func TestSharedPauseFailureDoesNotStartWork(t *testing.T) {
 	unavailable := errors.New("pause backend unavailable")
-	s := New().WithPauseStore(failingPauseStore{err: unavailable})
+	s, native := nativePolicyScheduler()
+	s.WithPauseStore(failingPauseStore{err: unavailable})
 	t.Cleanup(func() { require.NoError(t, s.Stop()) })
 	require.True(t, s.IsPausedAll())
 	require.ErrorIs(t, s.PauseAll(), unavailable)
@@ -205,6 +218,7 @@ func TestSharedPauseFailureDoesNotStartWork(t *testing.T) {
 	event := receive(t, events)
 	require.Equal(t, string(JobSkipPaused), event.Reason)
 	require.ErrorIs(t, event.Error, unavailable)
+	require.ErrorIs(t, receive(t, native), unavailable)
 
 	require.NoError(t, s.PauseJob(job.Job().ID()))
 	require.NoError(t, job.Job().RunNow())
@@ -237,4 +251,44 @@ func TestCancellationDuringRunConditionPreservesOccurrence(t *testing.T) {
 	require.Equal(t, string(JobSkipCanceled), event.Reason)
 	require.ErrorIs(t, event.Error, context.Canceled)
 	require.False(t, called.Load())
+}
+
+// TestPolicyRejectsNullCache verifies the opt-out driver cannot acknowledge coordination writes.
+func TestPolicyRejectsNullCache(t *testing.T) {
+	store := cache.NewNullStore(context.Background())
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	job := s.EveryMinute().Name("reports").OncePerOccurrence(store, time.Minute, func(context.Context) (string, error) {
+		return "period", nil
+	}).Do(func(context.Context) error { return nil })
+	require.ErrorContains(t, job.Error(), "null cache cannot retain occurrence claims")
+	require.Nil(t, job.Job())
+	pause, err := NewCachePauseStore(store, "reports", time.Minute)
+	require.ErrorContains(t, err, "null cache cannot retain shared pause state")
+	require.Nil(t, pause)
+}
+
+// TestCancellationDuringConditionSkipsBeforeHook verifies cancellation even without an occurrence policy.
+func TestCancellationDuringConditionSkipsBeforeHook(t *testing.T) {
+	s := New()
+	entered := make(chan struct{}, 1)
+	events := make(chan JobEvent, 2)
+	hooks := make(chan struct{}, 1)
+	s.Observe(JobObserverFunc(func(_ context.Context, e JobEvent) { events <- e }))
+	job := s.EveryMinute().RunIf(func(ctx context.Context) (bool, error) {
+		entered <- struct{}{}
+		<-ctx.Done()
+		return true, nil
+	}).Before(func(context.Context) {
+		hooks <- struct{}{}
+	}).Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	receive(t, entered)
+	require.NoError(t, s.Stop())
+	event := receive(t, events)
+	require.Equal(t, JobSkipped, event.Type)
+	require.Equal(t, string(JobSkipCanceled), event.Reason)
+	require.ErrorIs(t, event.Error, context.Canceled)
+	require.Empty(t, hooks)
 }

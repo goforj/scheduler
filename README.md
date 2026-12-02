@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-306-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-308-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -169,7 +169,9 @@ To pause recurring work across replicas, configure
 a task. [`NewCachePauseStore`](#newcachepausestore) retains it until the configured
 TTL or an explicit resume. Use a persistent implementation of `PauseStore` for
 a pause that must survive cache eviction and last until resumed. A backend
-read error suppresses recurring runs and appears in the skip event.
+read error suppresses recurring runs and appears in the skip event and native
+gocron error listeners. The Cache null driver is rejected for pause flags and
+occurrence claims.
 
 ## Runnable examples
 
@@ -603,6 +605,7 @@ scheduler.New().Mondays().DailyAt("09:00")
 
 RunIf evaluates a condition before each invocation, including manual runs.
 Every condition must succeed. Return an error to skip the run and report the failure.
+Conditions must be safe for concurrent use if the job allows overlapping runs.
 
 ```go
 schedule := scheduler.New()
@@ -1275,7 +1278,7 @@ fmt.Println(schedule.IsPausedAll())
 ### <a id="newcachepausestore"></a>NewCachePauseStore
 
 NewCachePauseStore creates a shared pause flag that expires after ttl.
-Use the same cache backend, prefix, and key on every scheduler replica.
+Use the same storage-capable cache backend, prefix, and key on every scheduler replica.
 Use a persistent PauseStore implementation for a pause that must remain until resumed.
 
 ```go

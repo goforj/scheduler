@@ -584,6 +584,7 @@ func (j *JobBuilder) WithoutOverlappingWithLocker(locker gocron.Locker) *JobBuil
 
 // RunIf evaluates a condition before each invocation, including manual runs.
 // Every condition must succeed. Return an error to skip the run and report the failure.
+// Conditions must be safe for concurrent use if the job allows overlapping runs.
 // @group Filters
 //
 // Example: check application readiness for every run
@@ -629,6 +630,10 @@ func (j *JobBuilder) OncePerOccurrence(store OccurrenceStore, ttl time.Duration,
 	j = j.forJob()
 	if store == nil || ttl <= 0 || key == nil {
 		j.err = fmt.Errorf("scheduler: occurrence store, positive TTL, and ID function are required")
+		return j
+	}
+	if isNullCache(store) {
+		j.err = fmt.Errorf("scheduler: the null cache cannot retain occurrence claims")
 		return j
 	}
 	j.occurrence = &occurrencePolicy{store: store, ttl: ttl, key: key}

@@ -15,6 +15,12 @@ type OccurrenceStore interface {
 	Add(context.Context, string, []byte, time.Duration) (bool, error)
 }
 
+// isNullCache rejects Cache's opt-out driver for policies that require stored state.
+func isNullCache(store any) bool {
+	driver, ok := store.(interface{ Driver() cachecore.Driver })
+	return ok && driver.Driver() == cachecore.DriverNull
+}
+
 // occurrencePolicy is shared by executions of one registered job.
 type occurrencePolicy struct {
 	store OccurrenceStore
@@ -40,6 +46,7 @@ func (p occurrencePolicy) claim(ctx context.Context, name string) (bool, error) 
 }
 
 // PauseStore persists a fleet-wide pause flag across scheduler instances.
+// Implementations must support concurrent reads and writes.
 type PauseStore interface {
 	// Paused reads the flag shared by all replicas.
 	Paused(context.Context) (bool, error)
@@ -55,7 +62,7 @@ type cachePauseStore struct {
 }
 
 // NewCachePauseStore creates a shared pause flag that expires after ttl.
-// Use the same cache backend, prefix, and key on every scheduler replica.
+// Use the same storage-capable cache backend, prefix, and key on every scheduler replica.
 // Use a persistent PauseStore implementation for a pause that must remain until resumed.
 // @group Runtime control
 //
@@ -73,6 +80,9 @@ type cachePauseStore struct {
 func NewCachePauseStore(store cachecore.Store, key string, ttl time.Duration) (PauseStore, error) {
 	if store == nil || key == "" || ttl <= 0 {
 		return nil, fmt.Errorf("scheduler: pause cache, key, and positive TTL are required")
+	}
+	if isNullCache(store) {
+		return nil, fmt.Errorf("scheduler: the null cache cannot retain shared pause state")
 	}
 	return cachePauseStore{store: store, key: "__scheduler:pause:" + key, ttl: ttl}, nil
 }

@@ -9,6 +9,7 @@ import (
 func main() {
 	// RunIf evaluates a condition before each invocation, including manual runs.
 	// Every condition must succeed. Return an error to skip the run and report the failure.
+	// Conditions must be safe for concurrent use if the job allows overlapping runs.
 
 	// Example: check application readiness for every run
 	schedule := scheduler.New()

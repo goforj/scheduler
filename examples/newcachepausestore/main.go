@@ -10,7 +10,7 @@ import (
 
 func main() {
 	// NewCachePauseStore creates a shared pause flag that expires after ttl.
-	// Use the same cache backend, prefix, and key on every scheduler replica.
+	// Use the same storage-capable cache backend, prefix, and key on every scheduler replica.
 	// Use a persistent PauseStore implementation for a pause that must remain until resumed.
 
 	// Example: configure a pause flag on a cache store
