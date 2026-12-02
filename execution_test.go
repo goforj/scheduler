@@ -925,3 +925,33 @@ func TestNativeRegistrationSharesShutdownContract(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, updated)
 }
+
+// TestCancellationDuringStartObservationSkipsBeforeHook verifies a started event cannot leave a canceled job running.
+func TestCancellationDuringStartObservationSkipsBeforeHook(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s.WithTaskContextDecorator(func(context.Context) context.Context { return ctx })
+	events := make(chan JobEvent, 2)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) {
+		if event.Type == JobStarted {
+			cancel()
+		}
+		events <- event
+	}))
+	called := make(chan struct{}, 1)
+	job := s.EveryMinute().Before(func(context.Context) {
+		called <- struct{}{}
+	}).Do(func(context.Context) error {
+		called <- struct{}{}
+		return nil
+	})
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+	event := receive(t, events)
+	require.Equal(t, JobFailed, event.Type)
+	require.ErrorIs(t, event.Error, context.Canceled)
+	require.Empty(t, called)
+}

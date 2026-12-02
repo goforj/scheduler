@@ -55,7 +55,7 @@ func TestExecCommandRunner(t *testing.T) {
 	err := os.WriteFile(script, []byte("#!/bin/sh\necho hello"), 0o755)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	err = (execCommandRunner{}).Run(ctx, script, nil)

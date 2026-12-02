@@ -74,28 +74,32 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		}
 	}
 
+	if err := taskContextError(nativeCtx, ctx); err != nil {
+		r.skipWithError(ctx, JobSkipCanceled, err)
+		return nil
+	}
+
 	for _, check := range r.checks {
 		allowed, err := check(ctx)
+		if canceled := taskContextError(nativeCtx, ctx); canceled != nil {
+			r.skipWithError(ctx, JobSkipCanceled, canceled)
+			return nil
+		}
 		if !allowed || err != nil {
 			r.skipWithError(ctx, JobSkipCondition, err)
 			return err
 		}
 	}
 	if !manual && r.occurrence != nil {
-		if err := nativeCtx.Err(); err != nil {
-			r.skipWithError(ctx, JobSkipCanceled, err)
+		claimed, err := r.occurrence.claim(ctx, r.name)
+		if canceled := taskContextError(nativeCtx, ctx); canceled != nil {
+			r.skipWithError(ctx, JobSkipCanceled, canceled)
 			return nil
 		}
-		claimed, err := r.occurrence.claim(ctx, r.name)
 		if !claimed || err != nil {
 			r.skipWithError(ctx, JobSkipOccurrence, err)
 			return err
 		}
-	}
-
-	if err := taskContextError(nativeCtx, ctx); err != nil {
-		r.skipWithError(ctx, JobSkipCanceled, err)
-		return nil
 	}
 
 	event := JobEvent{
@@ -104,11 +108,12 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 	}
 	r.state.emit(ctx, event)
 
-	if r.hooks.Before != nil {
-		r.hooks.Before(ctx)
-	}
-	// A user hook or observer can run while the native job is being stopped.
+	// Observers and hooks can run while the native job is being stopped.
 	err := taskContextError(nativeCtx, ctx)
+	if err == nil && r.hooks.Before != nil {
+		r.hooks.Before(ctx)
+		err = taskContextError(nativeCtx, ctx)
+	}
 	if err == nil {
 		err = r.task(ctx)
 	}

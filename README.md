@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-323-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-329-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -142,6 +142,10 @@ the same shared backend and cache prefix, give the job the same explicit name,
 and choose a lease TTL longer than the expected job runtime. The in-memory
 driver coordinates jobs within one process when they share a store. On first
 use, shared stores are checked with a disposable ownership probe.
+
+When upgrading a shared lock namespace from v2.2.0 or earlier, drain the
+old workers before relying on owner-aware release. An old worker can still
+delete a successor's lease after its own expires.
 
 The lease is released when the job finishes. A replica that triggers the same
 occurrence later can start it after that release. Use

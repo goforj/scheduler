@@ -292,3 +292,61 @@ func TestCancellationDuringConditionSkipsBeforeHook(t *testing.T) {
 	require.ErrorIs(t, event.Error, context.Canceled)
 	require.Empty(t, hooks)
 }
+
+// TestCanceledPolicyContextStopsCallbacks verifies canceled jobs stop before additional policy callbacks.
+func TestCanceledPolicyContextStopsCallbacks(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		cancelAt      int32
+		wantCallbacks int32
+	}{
+		{name: "during decoration", cancelAt: 0, wantCallbacks: 0},
+		{name: "during first condition", cancelAt: 1, wantCallbacks: 1},
+		{name: "during last condition", cancelAt: 2, wantCallbacks: 2},
+		{name: "during occurrence ID lookup", cancelAt: 3, wantCallbacks: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := New()
+			t.Cleanup(func() { require.NoError(t, s.Stop()) })
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			s.WithTaskContextDecorator(func(context.Context) context.Context {
+				if test.cancelAt == 0 {
+					cancel()
+				}
+				return ctx
+			})
+			events := make(chan JobEvent, 2)
+			s.Observe(JobObserverFunc(func(_ context.Context, e JobEvent) { events <- e }))
+			var callbacks atomic.Int32
+			callback := func() {
+				if callbacks.Add(1) == test.cancelAt {
+					cancel()
+				}
+			}
+			job := s.EveryMinute().Name("reports").
+				RunIf(func(ctx context.Context) (bool, error) {
+					callback()
+					return ctx.Err() == nil, ctx.Err()
+				}).
+				RunIf(func(context.Context) (bool, error) {
+					callback()
+					return true, nil
+				}).
+				OncePerOccurrence(cache.NewMemoryStore(ctx), time.Minute, func(context.Context) (string, error) {
+					callback()
+					return "period", nil
+				}).
+				Do(func(context.Context) error {
+					callback()
+					return nil
+				})
+			require.NoError(t, job.Error())
+			require.NoError(t, job.Job().RunNow())
+			event := receive(t, events)
+			require.Equal(t, string(JobSkipCanceled), event.Reason)
+			require.ErrorIs(t, event.Error, context.Canceled)
+			require.Equal(t, test.wantCallbacks, callbacks.Load())
+		})
+	}
+}
