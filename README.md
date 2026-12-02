@@ -143,9 +143,7 @@ and choose a lease TTL longer than the expected job runtime. The in-memory
 driver coordinates jobs within one process when they share a store. On first
 use, shared stores are checked with a disposable ownership probe.
 
-When upgrading a shared lock namespace from v2.2.0 or earlier, drain the
-old workers before relying on owner-aware release. An old worker can still
-delete a successor's lease after its own expires.
+For an existing shared lock namespace, see [Upgrading](#upgrading).
 
 The lease is released when the job finishes. A replica that triggers the same
 occurrence later can start it after that release. Use
@@ -1429,8 +1427,9 @@ including schedules registered outside the permitted window.
 
 Cache lock adapters require an owner-aware backend or an in-process memory
 store. Redis clients and their credentials must support `EVAL`. For another backend, supply an
-owner-aware `gocron.Locker`. Quiesce older Scheduler processes before rolling
-out this change so an earlier process cannot release a newer owner's lease.
+owner-aware `gocron.Locker`. When upgrading from v2.2.0 or earlier, drain
+older workers that share the lock namespace. An old worker can delete a
+successor's lease after its own expires.
 An explicit `Name` on a `Command` or `Exec` job now selects its lock key.
 Unnamed function jobs with a job-level locker use the handler identity when
 there is no native name. Set an explicit name to keep keys stable across builds
