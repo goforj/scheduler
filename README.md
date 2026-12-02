@@ -68,91 +68,96 @@ go get github.com/redis/go-redis/v9
 
 ## Quick Start
 
-### Basic
-
-```go
-schedule := scheduler.New()
-defer schedule.Stop()
-
-schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error { return runCleanup() }) // run in-process cleanup every minute
-schedule.DailyAt("09:00").Weekdays().Name("reports:morning").Do(func(context.Context) error { return sendMorningReport() }) // weekdays at 09:00
-schedule.Cron("0 0 * * *").Command("reports:purge", "--force") // run app subcommand nightly
-schedule.Cron("*/15 * * * *").Exec("/usr/bin/env", "echo", "heartbeat") // run external executable every 15 minutes
-schedule.EveryFiveMinutes().WithoutOverlapping().Name("sync:inventory").Do(func(context.Context) error { return syncInventory() }) // prevent overlapping runs
-schedule.Cron("0 * * * *").When(func() bool { return isPrimaryNode() }).Name("rebalance").Do(func(context.Context) error { return rebalance() }) // run only when condition passes
-```
-
-### Advanced (kitchen sink)
-
-```go
-schedule := scheduler.New()
-defer schedule.Stop()
-
-schedule.
-	Name("reports:generate").
-	Timezone("America/New_York").
-	Weekdays().
-	Between("09:00", "17:00").
-	WithoutOverlapping().
-	Before(func(context.Context) { markJobStart("reports:generate") }).
-	OnSuccess(func(context.Context) { notifySuccess("reports:generate") }).
-	OnFailure(func(_ context.Context, err error) { notifyFailure("reports:generate", err) }).
-	DailyAt("10:30").
-	Do(func(context.Context) error { return generateReports() })
-
-schedule.
-	Name("reconcile:daily").
-	RunInBackground().
-	Cron("0 3 * * *").
-	Command("billing:reconcile", "--retry=3")
-```
-
-## List jobs as an ASCII table
+Run a job every second and press Ctrl+C to stop the scheduler.
 
 ```go
 package main
 
 import (
 	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
 
 	"github.com/goforj/scheduler/v2"
 )
 
+// main prints a heartbeat until interrupted.
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
 	schedule := scheduler.New()
-	defer schedule.Stop()
+	job := schedule.EverySecond().Do(func(context.Context) error {
+		fmt.Println("heartbeat")
+		// Output: heartbeat
+		return nil
+	})
+	if err := job.Error(); err != nil {
+		log.Fatal(err)
+	}
 
-	schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error { return nil }) // run cleanup every minute
-	schedule.DailyAt("10:30").Weekdays().Name("reports:generate").Do(func(context.Context) error { return nil }) // run reports on weekdays at 10:30
-	schedule.Cron("0 0 * * *").Command("reports:purge", "--force") // run app subcommand nightly at midnight
-
-	schedule.PrintJobsList()
+	// Keep the scheduler running until Ctrl+C.
+	<-ctx.Done()
+	if err := schedule.Stop(); err != nil {
+		log.Fatal(err)
+	}
 }
 ```
 
-Example output:
+### Scheduling options
 
+Schedule your app's `generateReports(ctx)` function using the scheduler above.
+
+```go
+// Run at 10:30 a.m. New York time on weekdays and prevent overlapping reports.
+report := schedule.Cron("30 10 * * 1-5").
+	Name("reports:generate").
+	Timezone("America/New_York").
+	WithoutOverlapping().
+	Do(generateReports)
+if err := report.Error(); err != nil {
+	log.Fatal(err)
+}
 ```
-+---------------------------------------------------------------------------------------------------------------------------+
-| Scheduler Jobs › (3)                                                                                                      |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
-| Name             | Type     | Schedule         | Handler               | Next Run             | Tags                      |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
-| cleanup          | function | every 1m         | main.main (anon func) | in 1m Mar 3 2:16AM   | env=local                 |
-| reports:generate | function | cron 30 10 * * * | main.main (anon func) | in 8h Mar 3 10:30AM  | env=local                 |
-| reports:purge    | command  | cron 0 0 * * *   | -                     | in 21h Mar 4 12:00AM | env=local, args="--force" |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
+
+You can also schedule a subcommand of your CLI.
+
+```go
+// Run this binary's billing:reconcile command daily at 3 a.m. local time.
+reconcile := schedule.DailyAt("03:00").Command("billing:reconcile", "--retry=3")
+if err := reconcile.Error(); err != nil {
+	log.Fatal(err)
+}
+```
+
+## List jobs as an ASCII table
+
+Call `PrintJobsList` after registration to check which jobs are scheduled and
+when they will run.
+
+```go
+schedule.PrintJobsList()
+```
+
+The [runnable heartbeat example](./examples/printjobslist/main.go) shows one row.
+The next run time depends on when you start it.
+
+```text
++------------------------------------------------------------------------------------------+
+| Scheduler Jobs › (1)
++-----------+----------+----------+-----------------------+--------------------+-----------+
+| Name      | Type     | Schedule | Handler               | Next Run           | Tags      |
++-----------+----------+----------+-----------------------+--------------------+-----------+
+| heartbeat | function | every 1s | main.main (anon func) | in 1s Dec 2 2:24AM | env=local |
++-----------+----------+----------+-----------------------+--------------------+-----------+
 ```
 
 ## Runnable examples
 
-Every function has a corresponding runnable example under [`./examples`](./examples).
-
-These examples are **generated directly from the documentation blocks** of each function, ensuring the docs and code never drift. These are the same examples you see here in the README and GoDoc.
-
-An automated test executes **every example** to verify it builds and runs successfully.
-
-This guarantees all examples are valid, up-to-date, and remain functional as the API evolves.
+The [examples directory](./examples) contains programs generated from GoDoc.
+The test suite checks that they build.
 
 <!-- api:embed:start -->
 
@@ -1121,11 +1126,12 @@ scheduler.New().Name("cleanup").Cron("0 0 * * *").Do(func(context.Context) error
 
 ## Development
 
-Use the repository targets so the API examples and README stay synchronized:
-
-```bash
-make test
-make test-race
-make vet
-make generate
+```sh
+make test        # Run tests and build the examples
+make test-race   # Run the suite with the race detector
+make vet         # Run static checks
+make generate    # Regenerate the README API reference and runnable examples
+make docs-watch  # Regenerate docs when Go sources change
 ```
+
+Use `make help` for all targets. Edit GoDoc to change generated examples.
