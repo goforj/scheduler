@@ -108,75 +108,47 @@ func main() {
 
 ### Scheduling options
 
-```go
-schedule := scheduler.New()
-defer schedule.Stop()
+Schedule your app's `generateReports(ctx)` function using the scheduler above.
 
-schedule.
+```go
+// Run at 10:30 a.m. New York time, Monday through Friday.
+report := schedule.
 	Name("reports:generate").
 	Timezone("America/New_York").
-	Weekdays().
-	Between("09:00", "17:00").
+	Cron("30 10 * * 1-5").
+	// Keep report generation to one run at a time.
 	WithoutOverlapping().
-	Before(func(context.Context) { markJobStart("reports:generate") }).
-	OnSuccess(func(context.Context) { notifySuccess("reports:generate") }).
-	OnFailure(func(_ context.Context, err error) { notifyFailure("reports:generate", err) }).
-	DailyAt("10:30").
-	Do(func(context.Context) error { return generateReports() })
+	Do(generateReports)
+if err := report.Error(); err != nil {
+	log.Fatal(err)
+}
+```
 
-schedule.
-	Name("reconcile:daily").
-	RunInBackground().
-	Cron("0 3 * * *").
-	Command("billing:reconcile", "--retry=3")
+You can also schedule a subcommand of your CLI.
+
+```go
+// Run this binary's billing:reconcile command every day at 3 a.m.
+reconcile := schedule.DailyAt("03:00").Command("billing:reconcile", "--retry=3")
+if err := reconcile.Error(); err != nil {
+	log.Fatal(err)
+}
 ```
 
 ## List jobs as an ASCII table
 
+Call `PrintJobsList` after registration to check which jobs are scheduled and
+when they will run.
+
 ```go
-package main
-
-import (
-	"context"
-
-	"github.com/goforj/scheduler/v2"
-)
-
-func main() {
-	schedule := scheduler.New()
-	defer schedule.Stop()
-
-	schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error { return nil }) // run cleanup every minute
-	schedule.DailyAt("10:30").Weekdays().Name("reports:generate").Do(func(context.Context) error { return nil }) // run reports on weekdays at 10:30
-	schedule.Cron("0 0 * * *").Command("reports:purge", "--force") // run app subcommand nightly at midnight
-
-	schedule.PrintJobsList()
-}
+schedule.PrintJobsList()
 ```
 
-Example output:
-
-```
-+---------------------------------------------------------------------------------------------------------------------------+
-| Scheduler Jobs › (3)                                                                                                      |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
-| Name             | Type     | Schedule         | Handler               | Next Run             | Tags                      |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
-| cleanup          | function | every 1m         | main.main (anon func) | in 1m Mar 3 2:16AM   | env=local                 |
-| reports:generate | function | cron 30 10 * * * | main.main (anon func) | in 8h Mar 3 10:30AM  | env=local                 |
-| reports:purge    | command  | cron 0 0 * * *   | -                     | in 21h Mar 4 12:00AM | env=local, args="--force" |
-+------------------+----------+------------------+-----------------------+----------------------+---------------------------+
-```
+[Run the heartbeat table example](./examples/printjobslist/main.go).
 
 ## Runnable examples
 
-Every function has a corresponding runnable example under [`./examples`](./examples).
-
-These examples are **generated directly from the documentation blocks** of each function, ensuring the docs and code never drift. These are the same examples you see here in the README and GoDoc.
-
-An automated test executes **every example** to verify it builds and runs successfully.
-
-This guarantees all examples are valid, up-to-date, and remain functional as the API evolves.
+The [examples directory](./examples) contains programs generated from GoDoc.
+The test suite checks that they build.
 
 <!-- api:embed:start -->
 
