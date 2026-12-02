@@ -965,3 +965,16 @@ func TestFriendlyFuncNameAnonAndLocationValid(t *testing.T) {
 	loc := newJobBuilder(nil).Timezone("America/New_York").location()
 	require.Equal(t, "America/New_York", loc.String())
 }
+
+// TestZeroBuilderPauseAndMetadata verifies inspection and manual control before registration.
+func TestZeroBuilderPauseAndMetadata(t *testing.T) {
+	var builder JobBuilder
+	require.Empty(t, builder.JobMetadata())
+	require.NoError(t, builder.PauseAll())
+	require.True(t, builder.IsPausedAll())
+
+	builder.name = "reporting"
+	metadata := builder.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, "reporting", metadata.Name)
+	require.Contains(t, metadata.Handler, "sampleHandler")
+}

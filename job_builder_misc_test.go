@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,4 +65,18 @@ func TestExecCommandRunner(t *testing.T) {
 func TestLocationFallback(t *testing.T) {
 	jb := newJobBuilder(nil).Timezone("bad/zone")
 	require.Equal(t, time.Local, jb.location())
+}
+
+// TestCommandExecutableLookupFailure reports resolution failures before starting a process.
+func TestCommandExecutableLookupFailure(t *testing.T) {
+	expected := errors.New("self executable unavailable")
+	task := commandTask(CommandRunnerFunc(func(context.Context, string, []string) error {
+		t.Fatal("runner was called after executable lookup failed")
+		return nil
+	}), func() (string, error) {
+		return "", expected
+	}, "reports:run", nil, true)
+	err := task(context.Background())
+	require.ErrorIs(t, err, expected)
+	require.ErrorContains(t, err, "determine executable path")
 }

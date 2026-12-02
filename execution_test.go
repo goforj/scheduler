@@ -614,6 +614,7 @@ func TestQueuedManualRunIsCanceledWhenJobIsRemoved(t *testing.T) {
 	}))
 	require.NoError(t, s.Admin().RestartSchedule(id.String()))
 	require.Eventually(t, func() bool { return s.GocronScheduler().JobsWaitingInQueue() == 1 }, time.Second, time.Millisecond)
+	require.Len(t, s.getJobsList(), 2)
 	require.NoError(t, s.GocronScheduler().RemoveJob(id))
 	close(release)
 	event := receive(t, events)
@@ -648,4 +649,52 @@ func TestCommandNamesSelectLockKeys(t *testing.T) {
 		require.NoError(t, tc.job.Job().RunNow())
 		require.Equal(t, tc.name, receive(t, keys))
 	}
+}
+
+// rejectingRegistration embeds native job discovery and rejects only a new registration.
+type rejectingRegistration struct {
+	gocron.Scheduler
+	err error
+}
+
+// NewJob reports a failure before the temporary job can enter the queue.
+func (s rejectingRegistration) NewJob(gocron.JobDefinition, gocron.Task, ...gocron.JobOption) (gocron.Job, error) {
+	return nil, s.err
+}
+
+// TestRestartPropagatesNativeRegistrationError exercises an ordinary native registration failure.
+func TestRestartPropagatesNativeRegistrationError(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	job := s.EveryMinute().Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	native := s.s
+	defer func() { s.s = native }()
+	expected := errors.New("registration failed")
+	s.s = rejectingRegistration{Scheduler: native, err: expected}
+	require.ErrorIs(t, s.Admin().RestartSchedule(job.Job().ID().String()), expected)
+	require.Len(t, native.Jobs(), 1)
+}
+
+// TestCancellationDuringBeforeHookPreventsTask verifies a started attempt reports cancellation.
+func TestCancellationDuringBeforeHookPreventsTask(t *testing.T) {
+	s := New()
+	hookEntered := make(chan struct{}, 1)
+	ran := make(chan struct{}, 1)
+	failed := make(chan error, 1)
+	job := s.EveryMinute().Before(func(ctx context.Context) {
+		hookEntered <- struct{}{}
+		<-ctx.Done()
+	}).OnFailure(func(_ context.Context, err error) {
+		failed <- err
+	}).Do(func(context.Context) error {
+		ran <- struct{}{}
+		return nil
+	})
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	receive(t, hookEntered)
+	require.NoError(t, s.Stop())
+	require.ErrorIs(t, receive(t, failed), context.Canceled)
+	require.Empty(t, ran)
 }

@@ -240,10 +240,13 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 
 	nativeTask := gocron.NewTask(func(ctx context.Context) error { return run.execute(ctx, false) })
 	identifier := gocron.WithIdentifier(id)
-	if len(run.filters) > 0 && run.location == nil {
-		identifier = withRegistrationTime(identifier, func(now time.Time) {
-			run.location = now.Location()
-		})
+	if run.location == nil {
+		run.location = time.Local
+		if len(run.filters) > 0 {
+			identifier = withRegistrationTime(identifier, func(now time.Time) {
+				run.location = now.Location()
+			})
+		}
 	}
 	opts := append(slices.Clone(options), identifier)
 	if kind == jobScheduleCron {
@@ -523,6 +526,7 @@ func (j *JobBuilder) Job() gocron.Job {
 }
 
 // WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
+// Give the job the same explicit name on each scheduler instance.
 // @group Concurrency
 //
 // Example: use a distributed locker
@@ -532,6 +536,7 @@ func (j *JobBuilder) Job() gocron.Job {
 //	})
 //
 //	scheduler.New().
+//		Name("reports:generate").
 //		WithoutOverlappingWithLocker(locker).
 //		EveryMinute().
 //		Do(func(context.Context) error { return nil })

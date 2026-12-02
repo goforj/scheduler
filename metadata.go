@@ -175,29 +175,11 @@ func friendlyFuncName(fn any) string {
 	name = strings.TrimPrefix(name, ".")
 
 	segments := strings.Split(name, ".")
-	if len(segments) >= 3 {
-		n := len(segments)
-		typePart := segments[n-2]
-		method := segments[n-1]
-		anonSuffix := ""
-		if anon {
-			anonSuffix = " (anon func)"
-		}
-		return strings.TrimSpace(fmt.Sprintf("%s.%s%s", typePart, method, anonSuffix))
+	if len(segments) > 2 {
+		name = strings.Join(segments[len(segments)-2:], ".")
 	}
-	if len(segments) == 2 {
-		out := strings.Join(segments, ".")
-		if anon {
-			return out + " (anon func)"
-		}
-		return out
+	if anon {
+		name += " (anon func)"
 	}
-	if len(segments) == 1 {
-		out := segments[0]
-		if anon {
-			return out + " (anon func)"
-		}
-		return out
-	}
-	return name
+	return strings.TrimSpace(name)
 }

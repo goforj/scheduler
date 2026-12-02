@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-273-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-282-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -150,7 +150,7 @@ use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlapp
 
 - A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
 - `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. A listed next run is the next trigger and may be filtered.
-- Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
+- Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. If shutdown cancels a before hook's context, the attempt ends with a cancellation error before the task starts. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
 - `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result. Removing or replacing the recurring job cancels a manual run that is still queued.
 
 ## Runnable examples
@@ -365,6 +365,7 @@ scheduler.New().
 ### <a id="withoutoverlappingwithlocker"></a>WithoutOverlappingWithLocker
 
 WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
+Give the job the same explicit name on each scheduler instance.
 
 ```go
 locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
@@ -372,6 +373,7 @@ locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Loc
 })
 
 scheduler.New().
+	Name("reports:generate").
 	WithoutOverlappingWithLocker(locker).
 	EveryMinute().
 	Do(func(context.Context) error { return nil })

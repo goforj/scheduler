@@ -40,7 +40,6 @@ func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []strin
 	args = slices.Clone(args)
 	j.commandArgs = args
 	j.extraTags = nil
-	runner := j.commandRunner
 
 	// turn CLI args into tags
 	if len(args) > 0 {
@@ -49,10 +48,15 @@ func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []strin
 		j.extraTags = []string{fmt.Sprintf("args=\"%s\"", joined)}
 	}
 
-	task := func(ctx context.Context) error {
-		exe := commandOrExecutable
+	return j.doWithRunner(commandTask(j.commandRunner, os.Executable, commandOrExecutable, args, selfBinary))
+}
+
+// commandTask resolves the current executable inside the job so lookup failures reach its hooks.
+func commandTask(runner CommandRunner, executable func() (string, error), target string, args []string, selfBinary bool) func(context.Context) error {
+	return func(ctx context.Context) error {
+		exe := target
 		if selfBinary {
-			self, err := os.Executable()
+			self, err := executable()
 			if err != nil {
 				return fmt.Errorf("unable to determine executable path: %w", err)
 			}
@@ -62,14 +66,11 @@ func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []strin
 		ctx, cancel := context.WithTimeout(ctx, 600*time.Second)
 		defer cancel()
 
-		cmdArgs := slices.Clone(args)
 		if selfBinary {
-			cmdArgs = append([]string{commandOrExecutable}, args...)
+			return runner.Run(ctx, exe, append([]string{target}, args...))
 		}
-		return runner.Run(ctx, exe, cmdArgs)
+		return runner.Run(ctx, exe, slices.Clone(args))
 	}
-
-	return j.doWithRunner(task)
 }
 
 // CommandRunner abstracts exec so callers/tests can override.

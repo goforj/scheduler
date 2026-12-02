@@ -259,3 +259,37 @@ func TestCacheLockerCanceledContextSkipsBackend(t *testing.T) {
 	_, err := NewCacheLocker(client, time.Minute).Lock(ctx, "job")
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// deleteFailureStore retains the stored owner when the backend cannot delete.
+type deleteFailureStore struct {
+	cachecore.Store
+	err error
+}
+
+// Delete returns the configured backend failure.
+func (s deleteFailureStore) Delete(context.Context, string) error { return s.err }
+
+// TestMemoryLeaseCancellationAndReleaseError verifies failed releases never hide a held lease.
+func TestMemoryLeaseCancellationAndReleaseError(t *testing.T) {
+	ctx := context.Background()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	failure := errors.New("delete failed")
+	store := memoryLeaseStore{Store: deleteFailureStore{Store: cache.NewMemoryStore(ctx), err: failure}}
+	owner := []byte("one")
+	acquired, err := store.LockAcquire(canceled, "job", owner, time.Minute)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, acquired)
+	acquired, err = store.LockAcquire(ctx, "job", owner, time.Minute)
+	require.NoError(t, err)
+	require.True(t, acquired)
+	released, err := store.LockRelease(canceled, "job", owner)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, released)
+	released, err = store.LockRelease(ctx, "job", owner)
+	require.ErrorIs(t, err, failure)
+	require.False(t, released)
+	acquired, err = store.LockAcquire(ctx, "job", []byte("another"), time.Minute)
+	require.NoError(t, err)
+	require.False(t, acquired)
+}

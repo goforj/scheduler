@@ -8,6 +8,7 @@ import (
 
 func main() {
 	// WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
+	// Give the job the same explicit name on each scheduler instance.
 
 	// Example: use a distributed locker
 	locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
@@ -15,6 +16,7 @@ func main() {
 	})
 
 	scheduler.New().
+		Name("reports:generate").
 		WithoutOverlappingWithLocker(locker).
 		EveryMinute().
 		Do(func(context.Context) error { return nil })

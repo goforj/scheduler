@@ -46,11 +46,7 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		return nil
 	}
 	if !manual && len(r.filters) > 0 {
-		location := r.location
-		if location == nil {
-			location = time.Local
-		}
-		now := r.now().In(location)
+		now := r.now().In(r.location)
 		for _, allowed := range r.filters {
 			if !allowed(now) {
 				r.skip(ctx, JobSkipCalendar)
@@ -59,6 +55,7 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		}
 	}
 
+	nativeCtx := ctx
 	if decorate := r.state.contextDecorator(); decorate != nil {
 		decorated := decorate(ctx)
 		if err := ctx.Err(); err != nil {
@@ -79,7 +76,14 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 	if r.hooks.Before != nil {
 		r.hooks.Before(ctx)
 	}
-	err := r.task(ctx)
+	// A user hook or observer can run while the native job is being stopped.
+	err := nativeCtx.Err()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		err = r.task(ctx)
+	}
 	finished := time.Now()
 	event.Duration = finished.Sub(event.OccurredAt)
 	event.OccurredAt = finished

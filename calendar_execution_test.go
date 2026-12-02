@@ -82,3 +82,47 @@ func TestOversizedFluentInterval(t *testing.T) {
 	}
 	require.Empty(t, s.Jobs())
 }
+
+// TestCalendarRejectsMalformedMonthEnd verifies an incomplete expression reaches native validation.
+func TestCalendarRejectsMalformedMonthEnd(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	job := s.Cron("15 L * *").Do(func(context.Context) error { return nil })
+	require.ErrorIs(t, job.Error(), gocron.ErrCronJobParse)
+	require.Nil(t, job.Job())
+}
+
+// TestMonthEndExhaustion keeps a zero next run when the candidate schedule has ended.
+func TestMonthEndExhaustion(t *testing.T) {
+	schedule := monthEndCron{cron: exhaustedCron{}}
+	require.True(t, schedule.Next(time.Now()).IsZero())
+}
+
+// exhaustedCron represents a schedule with no future candidate.
+type exhaustedCron struct{ gocron.Cron }
+
+// Next signals that no candidates remain.
+func (exhaustedCron) Next(time.Time) time.Time { return time.Time{} }
+
+// TestCalendarRejectsBothWindowEndpoints exercises validation before any task can register.
+func TestCalendarRejectsBothWindowEndpoints(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	require.ErrorContains(t, s.Between("09:00", "25:00").Error(), "Between end time")
+	require.ErrorContains(t, s.UnlessBetween("25:00", "18:00").Error(), "UnlessBetween start time")
+	require.Empty(t, s.Jobs())
+}
+
+// TestCronTimezoneTakesPrecedence verifies the calendar filter shares the explicit cron zone.
+func TestCronTimezoneTakesPrecedence(t *testing.T) {
+	s := New(gocron.WithLocation(time.UTC))
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	events := make(chan JobEvent, 2)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	job := s.Cron("CRON_TZ=Asia/Tokyo 30 8 * * *").Timezone("UTC").Weekdays().WithNowFunc(func() time.Time {
+		return time.Date(2026, time.November, 29, 23, 30, 0, 0, time.UTC)
+	}).Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+}
