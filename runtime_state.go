@@ -139,6 +139,18 @@ func (s *runtimeState) isJobPaused(id uuid.UUID) bool {
 	return s.pausedJobs[id]
 }
 
+// executionPause checks the local controls together before reading the optional shared flag.
+func (s *runtimeState) executionPause(ctx context.Context, id uuid.UUID) (bool, error) {
+	s.mu.RLock()
+	store, jobPaused, allPaused := s.pauseStore, s.pausedJobs[id], s.pausedAll
+	s.mu.RUnlock()
+
+	if jobPaused || store == nil {
+		return jobPaused || allPaused, nil
+	}
+	return store.Paused(ctx)
+}
+
 // setMetadata publishes diagnostics only if native interop has kept the original run.
 func (s *runtimeState) setMetadata(run *scheduledRun, meta JobMetadata) {
 	s.mu.Lock()

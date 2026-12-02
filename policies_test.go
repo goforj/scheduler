@@ -205,6 +205,12 @@ func TestSharedPauseFailureDoesNotStartWork(t *testing.T) {
 	event := receive(t, events)
 	require.Equal(t, string(JobSkipPaused), event.Reason)
 	require.ErrorIs(t, event.Error, unavailable)
+
+	require.NoError(t, s.PauseJob(job.Job().ID()))
+	require.NoError(t, job.Job().RunNow())
+	local := receive(t, events)
+	require.Equal(t, string(JobSkipPaused), local.Reason)
+	require.NoError(t, local.Error)
 }
 
 // TestCancellationDuringRunConditionPreservesOccurrence verifies no claim is consumed after shutdown.

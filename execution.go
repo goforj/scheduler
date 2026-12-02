@@ -44,8 +44,8 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		defer r.execution.Unlock()
 	}
 	if !manual {
-		paused, err := r.state.globalPause(ctx)
-		if paused || err != nil || r.state.isJobPaused(r.id) {
+		paused, err := r.state.executionPause(ctx, r.id)
+		if paused || err != nil {
 			r.skipWithError(ctx, JobSkipPaused, err)
 			return nil
 		}
