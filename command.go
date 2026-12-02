@@ -35,7 +35,7 @@ func (j *JobBuilder) Exec(executable string, args ...string) *JobBuilder {
 
 // scheduleExecTarget captures the executable, runner, and owned arguments.
 func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []string, selfBinary bool, kind jobTargetKind) *JobBuilder {
-	j.name = commandOrExecutable
+	j.commandTarget = commandOrExecutable
 	j.targetKind = kind
 	args = slices.Clone(args)
 	j.commandArgs = args

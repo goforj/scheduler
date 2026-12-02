@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -58,6 +59,7 @@ type JobBuilder struct {
 	skipFunc          func() bool
 	extraTags         []string
 	targetKind        jobTargetKind
+	commandTarget     string
 	commandArgs       []string
 	commandRunner     CommandRunner
 	now               func() time.Time
@@ -217,10 +219,14 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 	}
 
 	id := uuid.New()
-	tags := j.buildTags(j.name)
-	options := j.jobOptions(tags)
-	meta := j.jobMetadata(id, j.name, tags, task)
-	name := meta.Name
+	name := j.name
+	if name == "" {
+		name = j.commandTarget
+	}
+	tags := j.buildTags(name)
+	options := j.jobOptions(tags, name)
+	meta := j.jobMetadata(id, name, tags, task)
+	name = meta.Name
 	if name == "" {
 		name = meta.Handler
 	}
@@ -240,6 +246,11 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		})
 	}
 	opts := append(slices.Clone(options), identifier)
+	if kind == jobScheduleCron {
+		if monthEnd := newMonthEndCron(expression); monthEnd != nil {
+			opts = append(opts, gocron.WithCronImplementation(monthEnd))
+		}
+	}
 	// Publish the policy before the native registration can invoke observers.
 	j.state.setRun(run)
 	job, err := j.scheduler.NewJob(definition, nativeTask, opts...)
@@ -260,6 +271,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		j.resetState()
 	} else {
 		j.retainState = false // reset after honoring once
+		j.commandTarget = ""
 		j.commandArgs = nil
 		j.extraTags = nil
 		j.targetKind = jobTargetFunction
@@ -269,7 +281,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 }
 
 // jobOptions builds the registration policy reused by a manual invocation.
-func (j *JobBuilder) jobOptions(tags []string) []gocron.JobOption {
+func (j *JobBuilder) jobOptions(tags []string, name string) []gocron.JobOption {
 	options := []gocron.JobOption{gocron.WithTags(tags...)}
 	if j.withoutOverlap {
 		options = append(options, gocron.WithSingletonMode(gocron.LimitModeReschedule))
@@ -277,8 +289,8 @@ func (j *JobBuilder) jobOptions(tags []string) []gocron.JobOption {
 	if j.distributedLocker != nil {
 		options = append(options, gocron.WithDistributedJobLocker(j.distributedLocker))
 	}
-	if j.name != "" {
-		options = append(options, gocron.WithName(j.name))
+	if name != "" {
+		options = append(options, gocron.WithName(name))
 	}
 	return options
 }
@@ -295,6 +307,7 @@ func (j *JobBuilder) resetState() {
 	j.extraTags = nil
 	j.whenFunc = nil
 	j.skipFunc = nil
+	j.commandTarget = ""
 	j.commandArgs = nil
 	j.targetKind = jobTargetFunction
 	j.name = ""
@@ -384,7 +397,7 @@ type FluentEvery struct {
 //
 //	scheduler.New().Every(3).Seconds().Do(func(context.Context) error { return nil })
 func (fe *FluentEvery) Seconds() *JobBuilder {
-	return fe.base.every(time.Duration(fe.interval) * time.Second)
+	return fe.everyUnit(time.Second)
 }
 
 // Minutes schedules the job to run every X minutes.
@@ -394,7 +407,7 @@ func (fe *FluentEvery) Seconds() *JobBuilder {
 //
 //	scheduler.New().Every(15).Minutes()
 func (fe *FluentEvery) Minutes() *JobBuilder {
-	return fe.base.every(time.Duration(fe.interval) * time.Minute)
+	return fe.everyUnit(time.Minute)
 }
 
 // Hours schedules the job to run every X hours.
@@ -404,7 +417,17 @@ func (fe *FluentEvery) Minutes() *JobBuilder {
 //
 //	scheduler.New().Every(6).Hours()
 func (fe *FluentEvery) Hours() *JobBuilder {
-	return fe.base.every(time.Duration(fe.interval) * time.Hour)
+	return fe.everyUnit(time.Hour)
+}
+
+// everyUnit rejects counts that cannot be represented as a time.Duration.
+func (fe *FluentEvery) everyUnit(unit time.Duration) *JobBuilder {
+	count := int64(fe.interval)
+	if count < math.MinInt64/int64(unit) || count > math.MaxInt64/int64(unit) {
+		fe.base.err = fmt.Errorf("schedule interval %d × %s exceeds the duration range", count, unit)
+		return fe.base
+	}
+	return fe.base.every(time.Duration(count) * unit)
 }
 
 // Timezone sets the zone used by this job’s cron expression and calendar filters.
@@ -557,7 +580,8 @@ func (j *JobBuilder) Skip(fn func() bool) *JobBuilder {
 	return j
 }
 
-// Name sets an explicit job name.
+// Name sets the job name used in diagnostics and as the distributed lock key.
+// Command and Exec default to the command or executable name.
 // @group Metadata
 //
 // Example: label a job for logging
@@ -808,6 +832,12 @@ func parseHourMinute(hm string) (int, int, error) {
 	minute, err := strconv.Atoi(strings.TrimSpace(parts[1]))
 	if err != nil {
 		return 0, 0, fmt.Errorf("invalid minute: %w", err)
+	}
+	if hour < 0 || hour > 23 {
+		return 0, 0, fmt.Errorf("hour must be between 0 and 23, got %d", hour)
+	}
+	if minute < 0 || minute > 59 {
+		return 0, 0, fmt.Errorf("minute must be between 0 and 59, got %d", minute)
 	}
 	return hour, minute, nil
 }

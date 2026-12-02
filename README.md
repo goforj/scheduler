@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-265-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-273-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -1005,7 +1005,8 @@ ListSchedules returns a stable UI-friendly snapshot of the configured schedules.
 
 ### <a id="name"></a>Name
 
-Name sets an explicit job name.
+Name sets the job name used in diagnostics and as the distributed lock key.
+Command and Exec default to the command or executable name.
 
 ```go
 scheduler.New().Name("cache:refresh").HourlyAt(15)
@@ -1159,6 +1160,7 @@ Cache lock adapters require an owner-aware backend or an in-process memory
 store. Redis clients and their credentials must support `EVAL`. For another backend, supply an
 owner-aware `gocron.Locker`. Quiesce older Scheduler processes before rolling
 out this change so an earlier process cannot release a newer owner's lease.
+An explicit `Name` on a `Command` or `Exec` job now selects its lock key.
 
 Manual runs register a one-time native job and inherit global job options. If
 you set a fixed global start date, use `gocron.WithStartDateTimePast` so manual

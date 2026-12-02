@@ -492,7 +492,7 @@ func (j stubJob) Tags() []string               { return j.tags }
 func TestJobMetadataFallbacks(t *testing.T) {
 	f := newJobBuilder(nil)
 	f.targetKind = jobTargetCommand
-	f.name = "cmd"
+	f.commandTarget = "cmd"
 	f.commandArgs = []string{"a"}
 	d := time.Second
 	f.duration = &d

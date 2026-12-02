@@ -620,3 +620,32 @@ func TestQueuedManualRunIsCanceledWhenJobIsRemoved(t *testing.T) {
 	require.Equal(t, JobSkipped, event.Type)
 	require.Equal(t, string(JobSkipCanceled), event.Reason)
 }
+
+// TestCommandNamesSelectLockKeys verifies that explicit names and executable arguments stay independent.
+func TestCommandNamesSelectLockKeys(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	keys := make(chan string, 2)
+	runner := CommandRunnerFunc(func(context.Context, string, []string) error { return nil })
+	locker := LockerFunc(func(_ context.Context, key string) (gocron.Lock, error) {
+		keys <- key
+		return LockFunc(func(context.Context) error { return nil }), nil
+	})
+	command := s.EveryMinute().WithCommandRunner(runner).WithoutOverlappingWithLocker(locker).
+		Name("nightly-report").Command("report:generate", "--format=csv")
+	executable := s.EveryMinute().WithCommandRunner(runner).WithoutOverlappingWithLocker(locker).
+		Name("backup-report").Exec("/bin/report", "--archive")
+	for _, tc := range []struct {
+		job          *JobBuilder
+		name, target string
+	}{
+		{command, "nightly-report", "report:generate --format=csv"},
+		{executable, "backup-report", "/bin/report --archive"},
+	} {
+		require.NoError(t, tc.job.Error())
+		require.Equal(t, tc.name, tc.job.Job().Name())
+		require.Equal(t, tc.target, s.JobMetadata()[tc.job.Job().ID()].Command)
+		require.NoError(t, tc.job.Job().RunNow())
+		require.Equal(t, tc.name, receive(t, keys))
+	}
+}

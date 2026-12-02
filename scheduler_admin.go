@@ -104,21 +104,21 @@ func (a *Admin) ListSchedules() []ScheduleInfo {
 // PauseSchedule pauses a schedule by id.
 // @group Metadata
 func (a *Admin) PauseSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
+	job, err := a.findSchedule(id)
 	if err != nil {
 		return err
 	}
-	return a.s.PauseJob(jobID)
+	return a.s.PauseJob(job.ID())
 }
 
 // ResumeSchedule resumes a paused schedule by id.
 // @group Metadata
 func (a *Admin) ResumeSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
+	job, err := a.findSchedule(id)
 	if err != nil {
 		return err
 	}
-	return a.s.ResumeJob(jobID)
+	return a.s.ResumeJob(job.ID())
 }
 
 // RestartSchedule queues one immediate run of the selected job. For Scheduler
@@ -128,20 +128,28 @@ func (a *Admin) ResumeSchedule(id string) error {
 // lock rejection, cancellation, or admission timeout.
 // @group Metadata
 func (a *Admin) RestartSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
+	job, err := a.findSchedule(id)
 	if err != nil {
 		return err
 	}
-	for _, job := range a.s.Jobs() {
-		if job.ID() != jobID {
-			continue
-		}
-		if run := a.s.JobBuilder.state.registeredRun(jobID); run != nil {
-			return a.s.restart(job, run, manualRunAdmissionTimeout)
-		}
-		return job.RunNow()
+	if run := a.s.state.registeredRun(job.ID()); run != nil {
+		return a.s.restart(job, run, manualRunAdmissionTimeout)
 	}
-	return gocron.ErrJobNotFound
+	return job.RunNow()
+}
+
+// findSchedule resolves an admin operation against the current recurring jobs.
+func (a *Admin) findSchedule(id string) (gocron.Job, error) {
+	jobID, err := parseScheduleID(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range a.s.Jobs() {
+		if job.ID() == jobID {
+			return job, nil
+		}
+	}
+	return nil, gocron.ErrJobNotFound
 }
 
 // IsPausedAll reports whether all schedules are currently paused.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 )
@@ -66,4 +68,17 @@ func TestAdminPauseAllAndResumeAll(t *testing.T) {
 	require.True(t, admin.IsPausedAll())
 	require.NoError(t, admin.ResumeAll())
 	require.False(t, admin.IsPausedAll())
+}
+
+// TestAdminRejectsUnknownPauseAndResume verifies invalid requests leave pause state untouched.
+func TestAdminRejectsUnknownPauseAndResume(t *testing.T) {
+	s := newTestSchedulerFacade(t)
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	id := uuid.New()
+	admin := s.Admin()
+	require.ErrorIs(t, admin.PauseSchedule(id.String()), gocron.ErrJobNotFound)
+	require.ErrorIs(t, admin.ResumeSchedule(id.String()), gocron.ErrJobNotFound)
+	require.ErrorIs(t, admin.PauseSchedule("invalid-id"), ErrInvalidScheduleID)
+	require.ErrorIs(t, admin.ResumeSchedule("invalid-id"), ErrInvalidScheduleID)
+	require.False(t, s.IsJobPaused(id))
 }

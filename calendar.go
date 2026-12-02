@@ -1,10 +1,12 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-co-op/gocron/v2"
 )
 
 // EverySecond schedules the job to run every 1 second.
@@ -292,22 +294,9 @@ func (j *JobBuilder) Weekly() *JobBuilder {
 //	scheduler.New().WeeklyOn(1, "8:00")
 func (j *JobBuilder) WeeklyOn(day int, hm string) *JobBuilder {
 	j = j.forJob()
-	parts := strings.Split(hm, ":")
-	if len(parts) != 2 {
-		j.err = fmt.Errorf("invalid WeeklyOn format: expected HH:MM but got %s", hm)
-		return j
-	}
-	hourStr := strings.TrimSpace(parts[0])
-	minuteStr := strings.TrimSpace(parts[1])
-
-	hour, err := strconv.Atoi(hourStr)
+	hour, minute, err := parseHourMinute(hm)
 	if err != nil {
-		j.err = fmt.Errorf("invalid hour in WeeklyOn time string %q: %w", hourStr, err)
-		return j
-	}
-	minute, err := strconv.Atoi(minuteStr)
-	if err != nil {
-		j.err = fmt.Errorf("invalid minute in WeeklyOn time string %q: %w", minuteStr, err)
+		j.err = fmt.Errorf("invalid WeeklyOn time format: %w", err)
 		return j
 	}
 
@@ -422,4 +411,61 @@ func (j *JobBuilder) YearlyOn(month, day int, hm string) *JobBuilder {
 		return j
 	}
 	return j.Cron(fmt.Sprintf("%d %d %d %d *", minute, hour, day, month))
+}
+
+// monthEndCron uses ordinary cron candidates and admits only the month's final day.
+type monthEndCron struct {
+	cron       gocron.Cron
+	expression string
+	zone       string
+	location   *time.Location
+}
+
+// newMonthEndCron recognizes the last-day expression emitted by LastDayOfMonth.
+func newMonthEndCron(expression string) *monthEndCron {
+	if !strings.HasSuffix(expression, " L * *") {
+		return nil
+	}
+	fields := strings.Fields(expression)
+	zone := ""
+	if option, value, found := strings.Cut(fields[0], "="); found && (option == "TZ" || option == "CRON_TZ") {
+		zone = value
+		fields = fields[1:]
+	}
+	if len(fields) != 5 && len(fields) != 6 {
+		return nil
+	}
+	// Every month has at least 28 days. Let the cron engine handle local time transitions.
+	fields[len(fields)-3] = "28-31"
+	return &monthEndCron{
+		cron:       gocron.NewDefaultCron(true),
+		expression: strings.Join(fields, " "),
+		zone:       zone,
+	}
+}
+
+// IsValid validates the candidate schedule in the same timezone as the original expression.
+func (c *monthEndCron) IsValid(_ string, location *time.Location, now time.Time) error {
+	if c.zone != "" {
+		configured, err := time.LoadLocation(c.zone)
+		if err != nil {
+			return errors.Join(gocron.ErrCronJobParse, err)
+		}
+		location = configured
+	}
+	c.location = location
+	return c.cron.IsValid(c.expression, location, now)
+}
+
+// Next returns the first candidate whose local date is the end of its month.
+func (c *monthEndCron) Next(after time.Time) time.Time {
+	next := c.cron.Next(after)
+	for !next.IsZero() {
+		year, month, day := next.In(c.location).Date()
+		if day == time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day() {
+			return next
+		}
+		next = c.cron.Next(next)
+	}
+	return next
 }

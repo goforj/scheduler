@@ -100,9 +100,9 @@ func (j *JobBuilder) jobMetadata(id uuid.UUID, name string, tags []string, task 
 	}
 
 	if kind == jobTargetCommand || kind == jobTargetExec {
-		meta.Command = buildCommandString(j.name, j.commandArgs)
+		meta.Command = buildCommandString(j.commandTarget, j.commandArgs)
 		if meta.Name == "" {
-			meta.Name = j.name
+			meta.Name = j.commandTarget
 		}
 	} else {
 		meta.Handler = friendlyFuncName(task)
