@@ -698,3 +698,36 @@ func TestCancellationDuringBeforeHookPreventsTask(t *testing.T) {
 	require.ErrorIs(t, receive(t, failed), context.Canceled)
 	require.Empty(t, ran)
 }
+
+// TestJobLockerRejectionIsObservable verifies both Scheduler and native lock events.
+func TestJobLockerRejectionIsObservable(t *testing.T) {
+	native := make(chan error, 1)
+	s := New(gocron.WithGlobalJobOptions(gocron.WithEventListeners(gocron.AfterLockError(
+		func(_ uuid.UUID, _ string, err error) { native <- err },
+	))))
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	events := make(chan JobEvent, 2)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	rejection := errors.New("lease already held")
+	locker := LockerFunc(func(context.Context, string) (gocron.Lock, error) { return nil, rejection })
+	job := s.EveryMinute().Name("reports").WithoutOverlappingWithLocker(locker).
+		Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	event := receive(t, events)
+	require.Equal(t, job.Job().ID(), event.JobID)
+	require.Equal(t, JobSkipped, event.Type)
+	require.Equal(t, string(JobSkipLock), event.Reason)
+	require.ErrorIs(t, event.Error, rejection)
+	require.ErrorIs(t, receive(t, native), rejection)
+}
+
+// TestNilDistributedLockerFailsRegistration prevents accidental in-process-only locking.
+func TestNilDistributedLockerFailsRegistration(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	job := s.EveryMinute().WithoutOverlappingWithLocker(nil).Do(func(context.Context) error { return nil })
+	require.ErrorIs(t, job.Error(), gocron.ErrWithDistributedJobLockerNil)
+	require.Nil(t, job.Job())
+	require.Empty(t, s.Jobs())
+}

@@ -29,7 +29,7 @@ const (
 	JobSkipOverlap JobSkipReason = "overlap"
 	// JobSkipCanceled reports a job whose context was canceled before its task started.
 	JobSkipCanceled JobSkipReason = "canceled"
-	// JobSkipLock reports a manual run rejected by its assigned locker.
+	// JobSkipLock reports a run rejected by its assigned job-level locker.
 	JobSkipLock JobSkipReason = "lock"
 	// JobSkipAdmission reports a manual run that the scheduler did not admit in time.
 	JobSkipAdmission JobSkipReason = "admission_timeout"

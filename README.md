@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-282-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-296-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -142,6 +142,10 @@ the same shared backend and cache prefix, give the job the same explicit name,
 and choose a lease TTL longer than the expected job runtime. The in-memory
 driver coordinates jobs within one process when they share a store. On first
 use, shared stores are checked with a disposable ownership probe.
+
+The lease is released when the job finishes. A replica that triggers the same
+occurrence later can start it after that release. Jobs that need to tolerate
+duplicate dispatch should be idempotent.
 
 If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
 use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
@@ -364,8 +368,9 @@ scheduler.New().
 
 ### <a id="withoutoverlappingwithlocker"></a>WithoutOverlappingWithLocker
 
-WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
-Give the job the same explicit name on each scheduler instance.
+WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
+Give the job the same explicit name on each scheduler instance. A nil locker
+fails registration. Use WithoutOverlapping for in-process protection.
 
 ```go
 locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
@@ -473,6 +478,20 @@ fmt.Println(b.Job() != nil)
 ### <a id="jobs"></a>Jobs
 
 Jobs returns scheduled jobs from the underlying scheduler.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+for _, entry := range schedule.Jobs() {
+	fmt.Println(entry.Name())
+	// Output: reports:generate
+}
+```
 
 ### <a id="printjobslist"></a>PrintJobsList
 
@@ -669,6 +688,14 @@ scheduler.New().OnSuccess(func(context.Context) {}).Daily()
 GocronScheduler exposes the native scheduler API for advanced integration.
 A job replaced through Update becomes a native job and loses its fluent execution policy.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+native := schedule.GocronScheduler()
+fmt.Println(native.JobsWaitingInQueue())
+// Output: 0
+```
+
 ## Intervals
 
 ### <a id="every"></a>Every
@@ -682,6 +709,15 @@ scheduler.New().Every(10).Minutes()
 ### <a id="everyduration"></a>EveryDuration
 
 EveryDuration schedules a duration-based interval job builder.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryDuration(90 * time.Second).Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="everyfifteenminutes"></a>EveryFifteenMinutes
 
@@ -974,6 +1010,14 @@ _, _ = locker.Lock(context.Background(), "job")
 
 Admin returns a facade for scheduler inspection and control operations.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+admin := schedule.Admin()
+fmt.Println(admin.IsPausedAll())
+// Output: false
+```
+
 ### <a id="jobmetadata"></a>JobMetadata
 
 JobMetadata returns a detached copy of tracked metadata for registered jobs.
@@ -1005,6 +1049,20 @@ for _, job := range s.JobsInfo() {
 
 ListSchedules returns a stable UI-friendly snapshot of the configured schedules.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+for _, info := range schedule.Admin().ListSchedules() {
+	fmt.Println(info.Name)
+	// Output: reports:generate
+}
+```
+
 ### <a id="name"></a>Name
 
 Name sets the job name used in diagnostics and as the distributed lock key.
@@ -1018,6 +1076,19 @@ scheduler.New().Name("cache:refresh").HourlyAt(15)
 
 PauseSchedule pauses a schedule by id.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := schedule.Admin().PauseSchedule(job.Job().ID().String()); err != nil {
+	fmt.Println(err)
+}
+```
+
 ### <a id="restartschedule"></a>RestartSchedule
 
 RestartSchedule queues one immediate run of the selected job. For Scheduler
@@ -1026,9 +1097,53 @@ Global execution limits and job locks still apply. The request expires if
 the scheduler cannot admit it within one minute. Check job events for
 lock rejection, cancellation, or admission timeout.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+done := make(chan struct{})
+job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
+	fmt.Println("report generated")
+	// Output: report generated
+	close(done)
+	return nil
+})
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := schedule.Admin().RestartSchedule(job.Job().ID().String()); err != nil {
+	fmt.Println(err)
+	return
+}
+select {
+case <-done:
+case <-time.After(time.Second):
+	fmt.Println("manual run timed out")
+}
+```
+
 ### <a id="resumeschedule"></a>ResumeSchedule
 
 ResumeSchedule resumes a paused schedule by id.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+admin := schedule.Admin()
+id := job.Job().ID().String()
+if err := admin.PauseSchedule(id); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := admin.ResumeSchedule(id); err != nil {
+	fmt.Println(err)
+}
+```
 
 ## Other
 
@@ -1036,11 +1151,37 @@ ResumeSchedule resumes a paused schedule by id.
 
 NewJobBuilder creates a builder for a caller-owned scheduler adapter.
 
+```go
+native, err := gocron.NewScheduler()
+if err != nil {
+	fmt.Println(err)
+	return
+}
+defer native.Shutdown()
+
+job := scheduler.NewJobBuilder(native).EveryMinute().Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+native.Start()
+```
+
 ### <a id="withtaskcontextdecorator"></a>WithTaskContextDecorator
 
 WithTaskContextDecorator sets the decorator for subsequent task invocations.
 Derive from the provided context to keep shutdown cancellation. Returning nil
 preserves the original context.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+type contextKey string
+const serviceKey contextKey = "service"
+schedule.WithTaskContextDecorator(func(ctx context.Context) context.Context {
+	return context.WithValue(ctx, serviceKey, "reporting")
+})
+```
 
 ## Runtime control
 
@@ -1048,9 +1189,37 @@ preserves the original context.
 
 IsJobPaused reports whether a specific job is paused.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+id := job.Job().ID()
+if err := schedule.PauseJob(id); err != nil {
+	fmt.Println(err)
+	return
+}
+fmt.Println(schedule.IsJobPaused(id))
+// Output: true
+```
+
 ### <a id="ispausedall"></a>IsPausedAll
 
 IsPausedAll reports whether global pause is enabled.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+if err := schedule.PauseAll(); err != nil {
+	fmt.Println(err)
+	return
+}
+fmt.Println(schedule.IsPausedAll())
+// Output: true
+```
 
 ### <a id="observe"></a>Observe
 

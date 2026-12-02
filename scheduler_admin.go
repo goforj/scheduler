@@ -33,12 +33,32 @@ type ScheduleInfo struct {
 
 // Admin returns a facade for scheduler inspection and control operations.
 // @group Metadata
+// Example: get the schedule controls
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	admin := schedule.Admin()
+//	fmt.Println(admin.IsPausedAll())
+//	// Output: false
 func (s *Scheduler) Admin() *Admin {
 	return &Admin{s: s}
 }
 
 // ListSchedules returns a stable UI-friendly snapshot of the configured schedules.
 // @group Metadata
+// Example: list schedules for an operations view
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	for _, info := range schedule.Admin().ListSchedules() {
+//		fmt.Println(info.Name)
+//		// Output: reports:generate
+//	}
 func (a *Admin) ListSchedules() []ScheduleInfo {
 	jobInfos := a.s.JobsInfo()
 	nextRunByID := map[uuid.UUID]time.Time{}
@@ -103,6 +123,18 @@ func (a *Admin) ListSchedules() []ScheduleInfo {
 
 // PauseSchedule pauses a schedule by id.
 // @group Metadata
+// Example: pause one schedule
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := schedule.Admin().PauseSchedule(job.Job().ID().String()); err != nil {
+//		fmt.Println(err)
+//	}
 func (a *Admin) PauseSchedule(id string) error {
 	job, err := a.findSchedule(id)
 	if err != nil {
@@ -113,6 +145,24 @@ func (a *Admin) PauseSchedule(id string) error {
 
 // ResumeSchedule resumes a paused schedule by id.
 // @group Metadata
+// Example: resume a paused schedule
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	admin := schedule.Admin()
+//	id := job.Job().ID().String()
+//	if err := admin.PauseSchedule(id); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := admin.ResumeSchedule(id); err != nil {
+//		fmt.Println(err)
+//	}
 func (a *Admin) ResumeSchedule(id string) error {
 	job, err := a.findSchedule(id)
 	if err != nil {
@@ -127,6 +177,30 @@ func (a *Admin) ResumeSchedule(id string) error {
 // the scheduler cannot admit it within one minute. Check job events for
 // lock rejection, cancellation, or admission timeout.
 // @group Metadata
+// Example: run a job once now
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	done := make(chan struct{})
+//	job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
+//		fmt.Println("report generated")
+//		// Output: report generated
+//		close(done)
+//		return nil
+//	})
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := schedule.Admin().RestartSchedule(job.Job().ID().String()); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	select {
+//	case <-done:
+//	case <-time.After(time.Second):
+//		fmt.Println("manual run timed out")
+//	}
 func (a *Admin) RestartSchedule(id string) error {
 	job, err := a.findSchedule(id)
 	if err != nil {

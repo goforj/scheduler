@@ -95,6 +95,19 @@ func (s *Scheduler) Shutdown() error {
 
 // Jobs returns scheduled jobs from the underlying scheduler.
 // @group Diagnostics
+// Example: list native job names
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	for _, entry := range schedule.Jobs() {
+//		fmt.Println(entry.Name())
+//		// Output: reports:generate
+//	}
 func (s *Scheduler) Jobs() []gocron.Job {
 	jobs := s.s.Jobs()
 	out := jobs[:0]
@@ -113,6 +126,14 @@ func (s *Scheduler) Every(interval int) *FluentEvery {
 
 // EveryDuration schedules a duration-based interval job builder.
 // @group Intervals
+// Example: schedule a polling interval
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryDuration(90 * time.Second).Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//	}
 func (s *Scheduler) EveryDuration(interval time.Duration) *JobBuilder {
 	return s.newJobBuilder().every(interval)
 }
@@ -125,6 +146,13 @@ func (s *Scheduler) Cron(expr string) *JobBuilder {
 // GocronScheduler exposes the native scheduler API for advanced integration.
 // A job replaced through Update becomes a native job and loses its fluent execution policy.
 // @group Interop
+// Example: inspect the native scheduler queue
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	native := schedule.GocronScheduler()
+//	fmt.Println(native.JobsWaitingInQueue())
+//	// Output: 0
 func (s *Scheduler) GocronScheduler() gocron.Scheduler {
 	return schedulerInterop{Scheduler: s.s, builder: s.JobBuilder}
 }
@@ -174,6 +202,15 @@ func (s schedulerInterop) RemoveByTags(tags ...string) {
 // WithTaskContextDecorator sets the decorator for subsequent task invocations.
 // Derive from the provided context to keep shutdown cancellation. Returning nil
 // preserves the original context.
+// Example: attach a value to each task context
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	type contextKey string
+//	const serviceKey contextKey = "service"
+//	schedule.WithTaskContextDecorator(func(ctx context.Context) context.Context {
+//		return context.WithValue(ctx, serviceKey, "reporting")
+//	})
 func (s *Scheduler) WithTaskContextDecorator(decorator func(context.Context) context.Context) *Scheduler {
 	s.JobBuilder.state.setDecorator(decorator)
 	return s

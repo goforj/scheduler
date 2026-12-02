@@ -91,6 +91,21 @@ func newJobBuilderWithState(s SchedulerAdapter, state *runtimeState) *JobBuilder
 }
 
 // NewJobBuilder creates a builder for a caller-owned scheduler adapter.
+// Example: register a job on a caller-owned scheduler
+//
+//	native, err := gocron.NewScheduler()
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	defer native.Shutdown()
+//
+//	job := scheduler.NewJobBuilder(native).EveryMinute().Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	native.Start()
 func NewJobBuilder(s SchedulerAdapter) *JobBuilder {
 	return newJobBuilder(s)
 }
@@ -249,6 +264,15 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		}
 	}
 	opts := append(slices.Clone(options), identifier)
+	if run.locker != nil {
+		opts = append(opts, gocron.WithDistributedJobLocker(LockerFunc(func(ctx context.Context, name string) (gocron.Lock, error) {
+			lock, err := run.locker.Lock(ctx, name)
+			if err != nil {
+				run.skipWithError(ctx, JobSkipLock, err)
+			}
+			return lock, err
+		})))
+	}
 	if kind == jobScheduleCron {
 		if monthEnd := newMonthEndCron(expression); monthEnd != nil {
 			opts = append(opts, gocron.WithCronImplementation(monthEnd))
@@ -288,9 +312,6 @@ func (j *JobBuilder) jobOptions(tags []string, name string) []gocron.JobOption {
 	options := []gocron.JobOption{gocron.WithTags(tags...)}
 	if j.withoutOverlap {
 		options = append(options, gocron.WithSingletonMode(gocron.LimitModeReschedule))
-	}
-	if j.distributedLocker != nil {
-		options = append(options, gocron.WithDistributedJobLocker(j.distributedLocker))
 	}
 	if name != "" {
 		options = append(options, gocron.WithName(name))
@@ -525,8 +546,9 @@ func (j *JobBuilder) Job() gocron.Job {
 	return j.lastJob
 }
 
-// WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
-// Give the job the same explicit name on each scheduler instance.
+// WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
+// Give the job the same explicit name on each scheduler instance. A nil locker
+// fails registration. Use WithoutOverlapping for in-process protection.
 // @group Concurrency
 //
 // Example: use a distributed locker
@@ -542,6 +564,10 @@ func (j *JobBuilder) Job() gocron.Job {
 //		Do(func(context.Context) error { return nil })
 func (j *JobBuilder) WithoutOverlappingWithLocker(locker gocron.Locker) *JobBuilder {
 	j = j.forJob()
+	if locker == nil {
+		j.err = gocron.ErrWithDistributedJobLockerNil
+		return j
+	}
 	j.withoutOverlap = true
 	j.distributedLocker = locker
 	return j
@@ -752,6 +778,16 @@ func (j *JobBuilder) ResumeJob(id uuid.UUID) error {
 
 // IsPausedAll reports whether global pause is enabled.
 // @group Runtime control
+// Example: inspect the global pause
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	if err := schedule.PauseAll(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println(schedule.IsPausedAll())
+//	// Output: true
 func (j *JobBuilder) IsPausedAll() bool {
 	if j.state == nil {
 		return false
@@ -761,6 +797,22 @@ func (j *JobBuilder) IsPausedAll() bool {
 
 // IsJobPaused reports whether a specific job is paused.
 // @group Runtime control
+// Example: inspect one schedule's pause
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	id := job.Job().ID()
+//	if err := schedule.PauseJob(id); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println(schedule.IsJobPaused(id))
+//	// Output: true
 func (j *JobBuilder) IsJobPaused(id uuid.UUID) bool {
 	if j.state == nil {
 		return false
