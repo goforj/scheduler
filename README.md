@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-224-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-237-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -137,15 +137,23 @@ The next run time depends on when you start it.
 ## Distributed locking
 
 Use a [`gocron.Locker`](#withoutoverlappingwithlocker) to coordinate jobs
-across scheduler instances. To use your GoForj Cache store as the lock backend,
-see [`NewCacheLocker`](#newcachelocker). For Redis, install the cache module,
-its Redis driver, and the Redis client.
+across scheduler instances. Give the job the same explicit name on each
+instance and choose a lease TTL longer than the expected job runtime. To use Redis through GoForj Cache, install these modules and use
+[`NewCacheLocker`](#newcachelocker). Existing Redis clients can also use
+[`NewRedisLocker`](#newredislocker).
 
 ```sh
 go get github.com/goforj/cache
 go get github.com/goforj/cache/driver/rediscache
 go get github.com/redis/go-redis/v9
 ```
+
+## Execution behavior
+
+- A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
+- `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. A listed next run is the next trigger and may be filtered.
+- Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
+- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Use Scheduler job events to observe the manual run's result.
 
 ## Runnable examples
 
@@ -158,7 +166,7 @@ The test suite checks that they build.
 
 | Group | Functions |
 |------:|-----------|
-| **Adapters** | [Lock](#lock) · [Run](#run) · [Unlock](#unlock) |
+| **Adapters** | [Run](#run) · [Unlock](#unlock) |
 | **Calendar** | [Daily](#daily) · [DailyAt](#dailyat) · [DaysOfMonth](#daysofmonth) · [LastDayOfMonth](#lastdayofmonth) · [Monthly](#monthly) · [MonthlyOn](#monthlyon) · [Quarterly](#quarterly) · [QuarterlyOn](#quarterlyon) · [TwiceDaily](#twicedaily) · [TwiceDailyAt](#twicedailyat) · [TwiceMonthly](#twicemonthly) · [Weekly](#weekly) · [WeeklyOn](#weeklyon) · [Yearly](#yearly) · [YearlyOn](#yearlyon) |
 | **Commands** | [Command](#command) · [Exec](#exec) |
 | **Concurrency** | [WithoutOverlapping](#withoutoverlapping) · [WithoutOverlappingWithLocker](#withoutoverlappingwithlocker) |
@@ -171,26 +179,15 @@ The test suite checks that they build.
 | **Interop** | [GocronScheduler](#gocronscheduler) |
 | **Intervals** | [Every](#every) · [EveryDuration](#everyduration) · [EveryFifteenMinutes](#everyfifteenminutes) · [EveryFifteenSeconds](#everyfifteenseconds) · [EveryFiveMinutes](#everyfiveminutes) · [EveryFiveSeconds](#everyfiveseconds) · [EveryFourHours](#everyfourhours) · [EveryFourMinutes](#everyfourminutes) · [EveryMinute](#everyminute) · [EveryOddHour](#everyoddhour) · [EverySecond](#everysecond) · [EverySixHours](#everysixhours) · [EveryTenMinutes](#everytenminutes) · [EveryTenSeconds](#everytenseconds) · [EveryThirtyMinutes](#everythirtyminutes) · [EveryThirtySeconds](#everythirtyseconds) · [EveryThreeHours](#everythreehours) · [EveryThreeMinutes](#everythreeminutes) · [EveryTwentySeconds](#everytwentyseconds) · [EveryTwoHours](#everytwohours) · [EveryTwoMinutes](#everytwominutes) · [EveryTwoSeconds](#everytwoseconds) · [Hourly](#hourly) · [HourlyAt](#hourlyat) · [Hours](#hours) · [Minutes](#minutes) · [Seconds](#seconds) |
 | **Lifecycle** | [Shutdown](#shutdown) · [Start](#start) · [Stop](#stop) |
-| **Locking** | [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
+| **Locking** | [Lock](#lock) · [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
 | **Metadata** | [Admin](#admin) · [JobMetadata](#jobmetadata) · [JobsInfo](#jobsinfo) · [ListSchedules](#listschedules) · [Name](#name) · [PauseSchedule](#pauseschedule) · [RestartSchedule](#restartschedule) · [ResumeSchedule](#resumeschedule) |
-| **Other** | [WithTaskContextDecorator](#withtaskcontextdecorator) |
+| **Other** | [LockAcquire](#lockacquire) · [LockRelease](#lockrelease) · [NewJobBuilder](#newjobbuilder) · [WithTaskContextDecorator](#withtaskcontextdecorator) |
 | **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) |
 | **State management** | [RetainState](#retainstate) |
 | **Triggers** | [Cron](#cron) · [Do](#do) |
 
 
 ## Adapters
-
-### <a id="lock"></a>Lock
-
-Lock invokes the underlying function.
-
-```go
-client := redis.NewClient(&redis.Options{})
-locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-lock, _ := locker.Lock(context.Background(), "job")
-_ = lock.Unlock(context.Background())
-```
 
 ### <a id="run"></a>Run
 
@@ -386,7 +383,7 @@ scheduler.New().
 
 ### <a id="timezone"></a>Timezone
 
-Timezone sets a timezone string for the job (not currently applied to gocron Scheduler).
+Timezone sets the zone used by this job’s cron expression and calendar filters.
 
 ```go
 scheduler.New().Timezone("America/New_York").Daily()
@@ -394,7 +391,7 @@ scheduler.New().Timezone("America/New_York").Daily()
 
 ### <a id="withcommandrunner"></a>WithCommandRunner
 
-WithCommandRunner overrides command execution (default: exec.CommandContext).
+WithCommandRunner overrides command execution for jobs registered with this builder.
 
 ```go
 runner := scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
@@ -409,7 +406,7 @@ _ = builder
 
 ### <a id="withnowfunc"></a>WithNowFunc
 
-WithNowFunc overrides current time (default: time.Now). Useful for tests.
+WithNowFunc overrides the clock used by this builder’s calendar filters. It is useful for tests.
 
 ```go
 fixed := func() time.Time { return time.Unix(0, 0) }
@@ -500,10 +497,11 @@ s.PrintJobsList()
 
 ### <a id="runinbackground"></a>RunInBackground
 
-RunInBackground runs command/exec tasks in a goroutine.
+RunInBackground is retained for source compatibility. The scheduler already
+runs tasks asynchronously and tracks them through completion for shutdown and locks.
 
 ```go
-scheduler.New().RunInBackground().Command("noop")
+scheduler.New().RunInBackground().DailyAt("03:00").Command("reports:generate")
 ```
 
 ## Filters
@@ -558,7 +556,7 @@ scheduler.New().Saturdays().DailyAt("09:00")
 
 ### <a id="skip"></a>Skip
 
-Skip prevents scheduling the job if the provided condition returns true.
+Skip suppresses registration if the condition returns true at registration.
 
 ```go
 enabled := false
@@ -607,7 +605,7 @@ scheduler.New().Wednesdays().DailyAt("09:00")
 
 ### <a id="weekdays"></a>Weekdays
 
-Weekdays limits the job to run only on weekdays (Mon-Fri).
+Weekdays limits task execution to Monday through Friday. The job registers on any day.
 
 ```go
 scheduler.New().Weekdays().DailyAt("09:00")
@@ -615,7 +613,7 @@ scheduler.New().Weekdays().DailyAt("09:00")
 
 ### <a id="weekends"></a>Weekends
 
-Weekends limits the job to run only on weekends (Sat-Sun).
+Weekends limits task execution to Saturday and Sunday. The job registers on any day.
 
 ```go
 scheduler.New().Weekends().DailyAt("10:00")
@@ -623,7 +621,7 @@ scheduler.New().Weekends().DailyAt("10:00")
 
 ### <a id="when"></a>When
 
-When only schedules the job if the provided condition returns true.
+When registers the job only if the condition returns true at registration.
 
 ```go
 flag := true
@@ -916,9 +914,22 @@ _ = s.Stop()
 
 ## Locking
 
+### <a id="lock"></a>Lock
+
+Lock obtains a lock for the job name.
+
+```go
+client := redis.NewClient(&redis.Options{})
+locker := scheduler.NewRedisLocker(client, 10*time.Minute)
+lock, _ := locker.Lock(context.Background(), "job")
+_ = lock.Unlock(context.Background())
+```
+
 ### <a id="newcachelocker"></a>NewCacheLocker
 
 NewCacheLocker creates a CacheLocker with a cache lock client and TTL.
+The client must expose an owner-aware store or implement its acquisition
+and release operations directly. Legacy GoForj in-memory stores also work.
 The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -945,6 +956,7 @@ _, _ = redisLocker.Lock(context.Background(), "job")
 ### <a id="newredislocker"></a>NewRedisLocker
 
 NewRedisLocker creates a RedisLocker with a client and TTL.
+The client must support Eval for atomic release of the owner token.
 The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -963,7 +975,7 @@ Admin returns a facade for scheduler inspection and control operations.
 
 ### <a id="jobmetadata"></a>JobMetadata
 
-JobMetadata returns a copy of the tracked job metadata keyed by job ID.
+JobMetadata returns a detached copy of tracked metadata for registered jobs.
 
 ```go
 b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })
@@ -1006,7 +1018,10 @@ PauseSchedule pauses a schedule by id.
 
 ### <a id="restartschedule"></a>RestartSchedule
 
-RestartSchedule resumes a schedule if needed, runs it immediately, and restores pause state.
+RestartSchedule queues one immediate run of the selected job. For Scheduler
+jobs, this run bypasses pauses and calendar filters without changing them.
+Global execution limits and job locks still apply. The request expires if
+the scheduler cannot admit it within one minute.
 
 ### <a id="resumeschedule"></a>ResumeSchedule
 
@@ -1014,10 +1029,23 @@ ResumeSchedule resumes a paused schedule by id.
 
 ## Other
 
+### <a id="lockacquire"></a>LockAcquire
+
+LockAcquire writes the owner while holding the memory lease guard.
+
+### <a id="lockrelease"></a>LockRelease
+
+LockRelease deletes a lease only when the memory store still holds its owner.
+
+### <a id="newjobbuilder"></a>NewJobBuilder
+
+NewJobBuilder creates a builder for a caller-owned scheduler adapter.
+
 ### <a id="withtaskcontextdecorator"></a>WithTaskContextDecorator
 
-WithTaskContextDecorator decorates the fresh per-run task context before a scheduled
-task executes. Returning nil preserves the original context.
+WithTaskContextDecorator sets the decorator for subsequent task invocations.
+Derive from the provided context to keep shutdown cancellation. Returning nil
+preserves the original context.
 
 ## Runtime control
 
@@ -1128,3 +1156,14 @@ make docs-watch  # Regenerate docs when Go sources change
 ```
 
 Use `make help` for all targets. Edit GoDoc to change generated examples.
+
+## Upgrading
+
+Keep fluent configuration on the returned builder. To reuse a builder
+deliberately, use `RetainState`. Calendar filters now apply to each invocation,
+including schedules registered outside the permitted window.
+
+Cache lock adapters require an owner-aware backend or an in-process memory
+store. Redis clients and their credentials must support `EVAL`. For another backend, supply an
+owner-aware `gocron.Locker`. Quiesce older Scheduler processes before rolling
+out this change so an earlier process cannot release a newer owner's lease.

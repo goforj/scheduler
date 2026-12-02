@@ -65,8 +65,3 @@ func TestLocationFallback(t *testing.T) {
 	jb := newJobBuilder(nil).Timezone("bad/zone")
 	require.Equal(t, time.Local, jb.location())
 }
-
-func TestLockError(t *testing.T) {
-	err := (&lockError{msg: "fail"}).Error()
-	require.Equal(t, "fail", err)
-}

@@ -3,7 +3,7 @@ package main
 import "github.com/goforj/scheduler/v2"
 
 func main() {
-	// When only schedules the job if the provided condition returns true.
+	// When registers the job only if the condition returns true at registration.
 
 	// Example: guard scheduling with a flag
 	flag := true

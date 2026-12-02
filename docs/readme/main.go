@@ -158,17 +158,18 @@ func parseFuncs(root string) ([]*FuncDoc, error) {
 				Examples:    extractExamples(fset, fn),
 			}
 
-			if existing, ok := funcs[fd.Name]; ok {
-				existing.Examples = append(existing.Examples, fd.Examples...)
-			} else {
+			existing := funcs[fd.Name]
+			if existing == nil || len(existing.Examples) == 0 && len(fd.Examples) > 0 {
 				funcs[fd.Name] = fd
+			} else {
+				existing.Examples = append(existing.Examples, fd.Examples...)
 			}
 		}
 	}
 
 	out := make([]*FuncDoc, 0, len(funcs))
 	for _, fd := range funcs {
-		sort.Slice(fd.Examples, func(i, j int) bool {
+		sort.SliceStable(fd.Examples, func(i, j int) bool {
 			return fd.Examples[i].Line < fd.Examples[j].Line
 		})
 		out = append(out, fd)

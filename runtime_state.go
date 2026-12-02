@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -22,6 +23,10 @@ type JobSkipReason string
 
 const (
 	JobSkipPaused JobSkipReason = "paused"
+	// JobSkipCalendar reports a run suppressed by its day or time window.
+	JobSkipCalendar JobSkipReason = "calendar"
+	// JobSkipOverlap reports a run suppressed because the job is already executing.
+	JobSkipOverlap JobSkipReason = "overlap"
 )
 
 type JobEvent struct {
@@ -51,6 +56,8 @@ type runtimeState struct {
 	metadata   map[uuid.UUID]JobMetadata
 	attempts   map[uuid.UUID]int
 	observers  []JobObserver
+	runs       map[uuid.UUID]*scheduledRun
+	decorator  func(context.Context) context.Context
 }
 
 func newRuntimeState() *runtimeState {
@@ -58,6 +65,7 @@ func newRuntimeState() *runtimeState {
 		pausedJobs: make(map[uuid.UUID]bool),
 		metadata:   make(map[uuid.UUID]JobMetadata),
 		attempts:   make(map[uuid.UUID]int),
+		runs:       make(map[uuid.UUID]*scheduledRun),
 	}
 }
 
@@ -105,6 +113,7 @@ func (s *runtimeState) isExecutionPaused(id uuid.UUID) bool {
 
 func (s *runtimeState) setMetadata(meta JobMetadata) {
 	s.mu.Lock()
+	meta.Tags = slices.Clone(meta.Tags)
 	s.metadata[meta.ID] = meta
 	s.mu.Unlock()
 }
@@ -115,21 +124,14 @@ func (s *runtimeState) metadataCopy() map[uuid.UUID]JobMetadata {
 	out := make(map[uuid.UUID]JobMetadata, len(s.metadata))
 	for id, meta := range s.metadata {
 		meta.Paused = s.pausedAll || s.pausedJobs[id]
+		meta.Tags = slices.Clone(meta.Tags)
 		out[id] = meta
 	}
 	return out
 }
 
-func (s *runtimeState) metadataList() []JobMetadata {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	out := make([]JobMetadata, 0, len(s.metadata))
-	for id, meta := range s.metadata {
-		meta.Paused = s.pausedAll || s.pausedJobs[id]
-		out = append(out, meta)
-	}
-
+// sortedMetadata orders diagnostic snapshots without holding the runtime lock.
+func sortedMetadata(out []JobMetadata) []JobMetadata {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name == out[j].Name {
 			return out[i].ID.String() < out[j].ID.String()
@@ -164,4 +166,42 @@ func (s *runtimeState) emit(ctx context.Context, event JobEvent) {
 	for _, observer := range observers {
 		observer.OnJobEvent(ctx, event)
 	}
+}
+
+// setRun records the execution policy used for a job and its manual runs.
+func (s *runtimeState) setRun(run *scheduledRun) {
+	s.mu.Lock()
+	s.runs[run.id] = run
+	s.mu.Unlock()
+}
+
+// registeredRun looks up the execution policy behind a native job.
+func (s *runtimeState) registeredRun(id uuid.UUID) *scheduledRun {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.runs[id]
+}
+
+// removeRun clears state for a job that failed to register or was removed.
+func (s *runtimeState) removeRun(id uuid.UUID) {
+	s.mu.Lock()
+	delete(s.runs, id)
+	delete(s.metadata, id)
+	delete(s.attempts, id)
+	delete(s.pausedJobs, id)
+	s.mu.Unlock()
+}
+
+// setDecorator changes the context decorator used for subsequent invocations.
+func (s *runtimeState) setDecorator(decorator func(context.Context) context.Context) {
+	s.mu.Lock()
+	s.decorator = decorator
+	s.mu.Unlock()
+}
+
+// contextDecorator reads the configured decorator without holding the lock while it runs.
+func (s *runtimeState) contextDecorator() func(context.Context) context.Context {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.decorator
 }

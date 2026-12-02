@@ -6,7 +6,7 @@ import (
 )
 
 func main() {
-	// WithCommandRunner overrides command execution (default: exec.CommandContext).
+	// WithCommandRunner overrides command execution for jobs registered with this builder.
 
 	// Example: swap in a custom runner
 	runner := scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {

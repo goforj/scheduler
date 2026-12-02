@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
+
 	"github.com/google/uuid"
 )
 
@@ -119,45 +121,26 @@ func (a *Admin) ResumeSchedule(id string) error {
 	return a.s.ResumeJob(jobID)
 }
 
-// RestartSchedule resumes a schedule if needed, runs it immediately, and restores pause state.
+// RestartSchedule queues one immediate run of the selected job. For Scheduler
+// jobs, this run bypasses pauses and calendar filters without changing them.
+// Global execution limits and job locks still apply. The request expires if
+// the scheduler cannot admit it within one minute.
 // @group Metadata
 func (a *Admin) RestartSchedule(id string) error {
 	jobID, err := parseScheduleID(id)
 	if err != nil {
 		return err
 	}
-	found := false
-	wasAllPaused := a.s.IsPausedAll()
-	wasJobPaused := a.s.IsJobPaused(jobID)
-	if wasAllPaused {
-		if err := a.s.ResumeAll(); err != nil {
-			return err
-		}
-		defer func() {
-			_ = a.s.PauseAll()
-		}()
-	} else if wasJobPaused {
-		if err := a.s.ResumeJob(jobID); err != nil {
-			return err
-		}
-		defer func() {
-			_ = a.s.PauseJob(jobID)
-		}()
-	}
 	for _, job := range a.s.Jobs() {
 		if job.ID() != jobID {
 			continue
 		}
-		found = true
-		if err := job.RunNow(); err != nil {
-			return err
+		if run := a.s.JobBuilder.state.registeredRun(jobID); run != nil {
+			return a.s.restart(job, run)
 		}
-		break
+		return job.RunNow()
 	}
-	if !found {
-		return nil
-	}
-	return nil
+	return gocron.ErrJobNotFound
 }
 
 // IsPausedAll reports whether all schedules are currently paused.
@@ -201,7 +184,7 @@ func formatRelativeTime(now, next time.Time) string {
 	if next.Before(now) {
 		return "now"
 	}
-	return "in " + time.Until(next).Round(time.Second).String()
+	return "in " + next.Sub(now).Round(time.Second).String()
 }
 
 func formatScheduleDisplayName(value string) string {

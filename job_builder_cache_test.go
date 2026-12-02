@@ -34,6 +34,17 @@ func (m *mockCacheLockClient) Unlock(key string) error {
 	return m.unlockErr
 }
 
+// LockAcquire exposes a backend lease acquisition for tests.
+func (m *mockCacheLockClient) LockAcquire(_ context.Context, key string, _ []byte, ttl time.Duration) (bool, error) {
+	return m.TryLock(key, ttl)
+}
+
+// LockRelease exposes a backend lease release for tests.
+func (m *mockCacheLockClient) LockRelease(_ context.Context, key string, _ []byte) (bool, error) {
+	err := m.Unlock(key)
+	return err == nil, err
+}
+
 func TestCacheLockerSuccess(t *testing.T) {
 	client := &mockCacheLockClient{tryLockResult: true}
 	locker := NewCacheLocker(client, time.Minute)
@@ -72,4 +83,32 @@ func TestCacheLockerUnlockError(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualError(t, lock.Unlock(context.Background()), "unlock failed")
 	require.Equal(t, 1, client.unlockCalls)
+}
+
+// TestExpiredCacheLeaseCannotDeleteSuccessor verifies lease ownership using the actual memory store.
+func TestExpiredCacheLeaseCannotDeleteSuccessor(t *testing.T) {
+	ctx := context.Background()
+	client := cache.NewCache(cache.NewMemoryStore(ctx))
+	first, err := NewCacheLocker(client, 10*time.Millisecond).Lock(ctx, "job")
+	require.NoError(t, err)
+
+	locker := NewCacheLocker(client, time.Minute)
+	require.Eventually(t, func() bool {
+		_, err := locker.Lock(ctx, "job")
+		return err == nil
+	}, time.Second, time.Millisecond)
+
+	require.NoError(t, first.Unlock(ctx))
+	_, err = locker.Lock(ctx, "job")
+	require.ErrorIs(t, err, errLockNotAcquired)
+}
+
+// TestCacheLockerRejectsBlindRelease ensures a legacy key-only client never acquires a lease.
+func TestCacheLockerRejectsBlindRelease(t *testing.T) {
+	var client struct{ cache.LockAPI }
+	client.LockAPI = &mockCacheLockClient{tryLockResult: true}
+	_, err := NewCacheLocker(client, time.Minute).Lock(context.Background(), "job")
+	require.ErrorIs(t, err, ErrLockOwnershipUnsupported)
+	_, err = NewCacheLocker(client, 0).Lock(context.Background(), "job")
+	require.ErrorIs(t, err, errLockTTL)
 }

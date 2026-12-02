@@ -1,0 +1,112 @@
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Command executes the current binary with the given subcommand and variadic args.
+// It does not run arbitrary system executables; use Exec for that.
+// @group Commands
+//
+// Example: run a CLI subcommand on schedule
+//
+//	scheduler.New().Cron("0 0 * * *").Command("jobs:purge", "--force")
+func (j *JobBuilder) Command(subcommand string, args ...string) *JobBuilder {
+	j = j.forJob()
+	return j.scheduleExecTarget(subcommand, args, true, jobTargetCommand)
+}
+
+// Exec runs an external executable with variadic args.
+// @group Commands
+//
+// Example: run a system executable on schedule
+//
+//	scheduler.New().Cron("0 0 * * *").Exec("/usr/bin/env", "echo", "hello")
+func (j *JobBuilder) Exec(executable string, args ...string) *JobBuilder {
+	j = j.forJob()
+	return j.scheduleExecTarget(executable, args, false, jobTargetExec)
+}
+
+// scheduleExecTarget captures the executable, runner, and owned arguments.
+func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []string, selfBinary bool, kind jobTargetKind) *JobBuilder {
+	j.name = commandOrExecutable
+	j.targetKind = kind
+	args = slices.Clone(args)
+	j.commandArgs = args
+	j.extraTags = nil
+	runner := j.commandRunner
+
+	// turn CLI args into tags
+	if len(args) > 0 {
+		// collapse into one quoted string
+		joined := strings.Join(args, " ")
+		j.extraTags = []string{fmt.Sprintf("args=\"%s\"", joined)}
+	}
+
+	task := func(ctx context.Context) error {
+		exe := commandOrExecutable
+		if selfBinary {
+			self, err := os.Executable()
+			if err != nil {
+				return fmt.Errorf("unable to determine executable path: %w", err)
+			}
+			exe = self
+		}
+
+		ctx, cancel := context.WithTimeout(ctx, 600*time.Second)
+		defer cancel()
+
+		cmdArgs := slices.Clone(args)
+		if selfBinary {
+			cmdArgs = append([]string{commandOrExecutable}, args...)
+		}
+		return runner.Run(ctx, exe, cmdArgs)
+	}
+
+	return j.doWithRunner(task)
+}
+
+// CommandRunner abstracts exec so callers/tests can override.
+type CommandRunner interface {
+	Run(ctx context.Context, exe string, args []string) error
+}
+
+// CommandRunnerFunc adapts a function to satisfy CommandRunner.
+// @group Adapters
+//
+// Example: wrap a function as a runner
+//
+//	runner := scheduler.CommandRunnerFunc(func(ctx context.Context, exe string, args []string) error {
+//		return nil
+//	})
+//	_ = runner.Run(context.Background(), "/bin/true", []string{})
+type CommandRunnerFunc func(ctx context.Context, exe string, args []string) error
+
+// Run executes the underlying function.
+// @group Adapters
+//
+// Example: execute the wrapped function
+//
+//	runner := scheduler.CommandRunnerFunc(func(ctx context.Context, exe string, args []string) error {
+//		return nil
+//	})
+//	_ = runner.Run(context.Background(), "echo", []string{"hi"})
+func (f CommandRunnerFunc) Run(ctx context.Context, exe string, args []string) error {
+	return f(ctx, exe, args)
+}
+
+type execCommandRunner struct{}
+
+// Run executes a command with the invocation context and process output streams.
+func (execCommandRunner) Run(ctx context.Context, exe string, args []string) error {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
