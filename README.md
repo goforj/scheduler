@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-    A fluent, Laravel-inspired scheduler for Go that wraps gocron with expressive APIs for defining, filtering, and controlling scheduled jobs.
+    Schedule Go functions and commands with a fluent API built on gocron.
 </p>
 
 <p align="center">
@@ -31,42 +31,15 @@
 </p>
 <!-- goforj:navigation:end -->
 
-## Features
+## Quick Start
 
-- Fluent, chainable API for intervals, cron strings, and calendar helpers (daily/weekly/monthly).
-- Overlap protection with optional distributed locking plus per-job tags and metadata.
-- Filters (weekdays/weekends/time windows) and hooks (before/after/success/failure) keep jobs predictable.
-- Command execution helper for running CLI tasks with background mode and env-aware tagging.
-- Auto-generated, compile-tested examples ensure docs and behavior stay in sync.
+<a id="installation"></a>
 
-## Why scheduler?
+Requires Go 1.25 or newer.
 
-Go has excellent low-level scheduling libraries, but defining real-world schedules often turns into a maze of cron strings, conditionals, and glue code.
-
-`scheduler` provides a Laravel-style fluent API on top of gocron that lets you describe **when**, **how**, and **under what conditions** a job should run - without hiding what’s actually happening.
-
-Everything remains explicit, testable, and inspectable, while staying pleasant to read and maintain.
-
-## Installation
-
-```bash
+```sh
 go get github.com/goforj/scheduler/v2
 ```
-
-If you use distributed locking, there are two paths:
-
-- Bring your own `gocron.Locker` implementation and install whatever backend client it needs.
-- Use `NewCacheLocker` with `github.com/goforj/cache` and install only the cache driver you plan to use.
-
-For example, with a cache-backed Redis locker:
-
-```bash
-go get github.com/goforj/cache
-go get github.com/goforj/cache/driver/rediscache
-go get github.com/redis/go-redis/v9
-```
-
-## Quick Start
 
 Run a job every second and press Ctrl+C to stop the scheduler.
 
@@ -152,6 +125,26 @@ The next run time depends on when you start it.
 +-----------+----------+----------+-----------------------+--------------------+-----------+
 | heartbeat | function | every 1s | main.main (anon func) | in 1s Dec 2 2:24AM | env=local |
 +-----------+----------+----------+-----------------------+--------------------+-----------+
+```
+
+## Features
+
+- Schedule Go functions, CLI subcommands, or external programs with intervals, cron, and calendar helpers.
+- Prevent overlapping runs and use a shared lock across scheduler instances.
+- Limit when jobs run, and use lifecycle hooks to handle success or failure.
+- Inspect next runs and pause or resume individual jobs.
+
+## Distributed locking
+
+Use a [`gocron.Locker`](#withoutoverlappingwithlocker) to coordinate jobs
+across scheduler instances. To use your GoForj Cache store as the lock backend,
+see [`NewCacheLocker`](#newcachelocker). For Redis, install the cache module,
+its Redis driver, and the Redis client.
+
+```sh
+go get github.com/goforj/cache
+go get github.com/goforj/cache/driver/rediscache
+go get github.com/redis/go-redis/v9
 ```
 
 ## Runnable examples
