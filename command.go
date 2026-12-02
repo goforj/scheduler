@@ -11,7 +11,7 @@ import (
 )
 
 // Command executes the current binary with the given subcommand and variadic args.
-// It does not run arbitrary system executables; use Exec for that.
+// Use Exec for arbitrary executables. The job context and a ten-minute timeout bound the run.
 // @group Commands
 //
 // Example: run a CLI subcommand on schedule
@@ -23,6 +23,7 @@ func (j *JobBuilder) Command(subcommand string, args ...string) *JobBuilder {
 }
 
 // Exec runs an external executable with variadic args.
+// The job context and a ten-minute timeout bound the run.
 // @group Commands
 //
 // Example: run a system executable on schedule
@@ -35,6 +36,11 @@ func (j *JobBuilder) Exec(executable string, args ...string) *JobBuilder {
 
 // scheduleExecTarget captures the executable, runner, and owned arguments.
 func (j *JobBuilder) scheduleExecTarget(commandOrExecutable string, args []string, selfBinary bool, kind jobTargetKind) *JobBuilder {
+	if strings.TrimSpace(commandOrExecutable) == "" {
+		j.lastJob = nil
+		j.err = fmt.Errorf("scheduler: a command or executable is required")
+		return j
+	}
 	j.commandTarget = commandOrExecutable
 	j.targetKind = kind
 	args = slices.Clone(args)
@@ -63,7 +69,7 @@ func commandTask(runner CommandRunner, executable func() (string, error), target
 			exe = self
 		}
 
-		ctx, cancel := context.WithTimeout(ctx, 600*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 
 		if selfBinary {

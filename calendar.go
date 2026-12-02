@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -417,19 +416,16 @@ func (j *JobBuilder) YearlyOn(month, day int, hm string) *JobBuilder {
 type monthEndCron struct {
 	cron       gocron.Cron
 	expression string
-	zone       string
 	location   *time.Location
 }
 
 // newMonthEndCron recognizes the last-day expression emitted by LastDayOfMonth.
-func newMonthEndCron(expression string) *monthEndCron {
+func newMonthEndCron(expression string, location *time.Location) *monthEndCron {
 	if !strings.HasSuffix(expression, " L * *") {
 		return nil
 	}
 	fields := strings.Fields(expression)
-	zone := ""
-	if option, value, found := strings.Cut(fields[0], "="); found && (option == "TZ" || option == "CRON_TZ") {
-		zone = value
+	if _, explicit, _ := cronTimezone(expression); explicit {
 		fields = fields[1:]
 	}
 	if len(fields) != 5 && len(fields) != 6 {
@@ -440,21 +436,16 @@ func newMonthEndCron(expression string) *monthEndCron {
 	return &monthEndCron{
 		cron:       gocron.NewDefaultCron(true),
 		expression: strings.Join(fields, " "),
-		zone:       zone,
+		location:   location,
 	}
 }
 
 // IsValid validates the candidate schedule in the same timezone as the original expression.
 func (c *monthEndCron) IsValid(_ string, location *time.Location, now time.Time) error {
-	if c.zone != "" {
-		configured, err := time.LoadLocation(c.zone)
-		if err != nil {
-			return errors.Join(gocron.ErrCronJobParse, err)
-		}
-		location = configured
+	if c.location == nil {
+		c.location = location
 	}
-	c.location = location
-	return c.cron.IsValid(c.expression, location, now)
+	return c.cron.IsValid(c.expression, c.location, now)
 }
 
 // Next returns the first candidate whose local date is the end of its month.

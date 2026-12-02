@@ -118,10 +118,15 @@ func (j *JobBuilder) jobMetadata(id uuid.UUID, name string, tags []string, task 
 func (j *JobBuilder) describeSchedule() (jobScheduleKind, string) {
 	switch {
 	case j.cronExpr != "":
-		if j.timezone != "" && !strings.HasPrefix(j.cronExpr, "CRON_TZ=") && !strings.HasPrefix(j.cronExpr, "TZ=") {
-			return jobScheduleCron, fmt.Sprintf("CRON_TZ=%s %s", j.timezone, j.cronExpr)
+		expression := strings.TrimSpace(j.cronExpr)
+		if _, explicit, _ := cronTimezone(expression); explicit {
+			// The native parser requires a space after a timezone directive.
+			return jobScheduleCron, strings.Join(strings.Fields(expression), " ")
 		}
-		return jobScheduleCron, j.cronExpr
+		if j.timezone != "" {
+			return jobScheduleCron, fmt.Sprintf("CRON_TZ=%s %s", j.timezone, expression)
+		}
+		return jobScheduleCron, expression
 	case j.duration != nil:
 		return jobScheduleInterval, j.duration.String()
 	default:

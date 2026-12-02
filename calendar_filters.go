@@ -85,7 +85,7 @@ func (j *JobBuilder) Fridays() *JobBuilder { return j.days(time.Friday) }
 //	scheduler.New().Saturdays().DailyAt("09:00")
 func (j *JobBuilder) Saturdays() *JobBuilder { return j.days(time.Saturday) }
 
-// Days limits the job to a specific set of weekdays.
+// Days limits the job to a specific set of weekdays from Sunday through Saturday.
 // @group Filters
 //
 // Example: pick custom weekdays
@@ -95,6 +95,10 @@ func (j *JobBuilder) Days(days ...time.Weekday) *JobBuilder {
 	j = j.forJob()
 	set := make(map[time.Weekday]struct{}, len(days))
 	for _, d := range days {
+		if d < time.Sunday || d > time.Saturday {
+			j.err = fmt.Errorf("scheduler: invalid weekday %d", d)
+			return j
+		}
 		set[d] = struct{}{}
 	}
 	j.runFilters = append(j.runFilters, func(now time.Time) bool {

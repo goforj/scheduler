@@ -854,11 +854,6 @@ func TestAddWhenSkipNilAndCombine(t *testing.T) {
 	require.True(t, b.skipFunc())
 }
 
-func TestLocationInvalidZoneFallsBack(t *testing.T) {
-	b := newJobBuilder(nil).Timezone("Invalid/Zone")
-	require.Equal(t, time.Local, b.location())
-}
-
 func TestFriendlyFuncNameNil(t *testing.T) {
 	var f func()
 	require.Equal(t, "", friendlyFuncName(f))
@@ -962,7 +957,8 @@ func TestFriendlyFuncNameAnonAndLocationValid(t *testing.T) {
 	name := friendlyFuncName(func() {})
 	require.Contains(t, name, "anon func")
 
-	loc := newJobBuilder(nil).Timezone("America/New_York").location()
+	loc, err := newJobBuilder(nil).Timezone("America/New_York").location()
+	require.NoError(t, err)
 	require.Equal(t, "America/New_York", loc.String())
 }
 

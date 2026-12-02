@@ -119,10 +119,38 @@ func TestCronTimezoneTakesPrecedence(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, s.Stop()) })
 	events := make(chan JobEvent, 2)
 	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
-	job := s.Cron("CRON_TZ=Asia/Tokyo 30 8 * * *").Timezone("UTC").Weekdays().WithNowFunc(func() time.Time {
+	job := s.Cron("  CRON_TZ=Asia/Tokyo	30 8 * * *").Timezone("No/Such_Zone").Weekdays().WithNowFunc(func() time.Time {
 		return time.Date(2026, time.November, 29, 23, 30, 0, 0, time.UTC)
 	}).Do(func(context.Context) error { return nil })
 	require.NoError(t, job.Error())
 	require.NoError(t, job.Job().RunNow())
 	require.Equal(t, JobStarted, receive(t, events).Type)
+}
+
+// TestInvalidCronTimezoneDirectivesReturnErrors verifies malformed directives never reach the native parser.
+func TestInvalidCronTimezoneDirectivesReturnErrors(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	for _, expression := range []string{"CRON_TZ=UTC", " TZ=UTC\t ", "TZ= 30 8 * * *", "CRON_TZ=No/Such_Zone 30 8 * * *"} {
+		t.Run(expression, func(t *testing.T) {
+			job := s.Cron(expression).Do(func(context.Context) error { return nil })
+			require.ErrorIs(t, job.Error(), gocron.ErrCronJobParse)
+			require.Nil(t, job.Job())
+		})
+	}
+	require.Empty(t, s.Jobs())
+}
+
+// TestInvalidIntervalTimezoneAndWeekdayRejectRegistration verifies invalid calendar rules are explicit errors.
+func TestInvalidIntervalTimezoneAndWeekdayRejectRegistration(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	task := func(context.Context) error { return nil }
+	zone := s.EveryMinute().Timezone("No/Such_Zone").Weekdays().Do(task)
+	require.ErrorContains(t, zone.Error(), "invalid schedule timezone")
+	require.Nil(t, zone.Job())
+	day := s.EveryMinute().Days(time.Monday, time.Weekday(7)).Do(task)
+	require.ErrorContains(t, day.Error(), "invalid weekday 7")
+	require.Nil(t, day.Job())
+	require.Empty(t, s.Jobs())
 }

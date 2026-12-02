@@ -223,6 +223,12 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		return j
 	}
 
+	location, err := j.location()
+	if err != nil {
+		j.err = err
+		return j
+	}
+
 	kind, expression := j.describeSchedule()
 	var definition gocron.JobDefinition
 	switch kind {
@@ -256,7 +262,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		id: id, name: name, targetKind: meta.TargetKind,
 		state: j.state, task: task, hooks: j.hooks,
 		filters: slices.Clone(j.runFilters), checks: slices.Clone(j.runChecks), occurrence: j.occurrence,
-		now: j.now, location: j.location(),
+		now: j.now, location: location,
 		withoutOverlap: j.withoutOverlap, locker: j.distributedLocker, options: options,
 	}
 
@@ -281,7 +287,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		})))
 	}
 	if kind == jobScheduleCron {
-		if monthEnd := newMonthEndCron(expression); monthEnd != nil {
+		if monthEnd := newMonthEndCron(expression, location); monthEnd != nil {
 			opts = append(opts, gocron.WithCronImplementation(monthEnd))
 		}
 	}
@@ -375,6 +381,7 @@ func (j *JobBuilder) Error() error {
 }
 
 // Cron sets the cron expression for the job.
+// A leading TZ or CRON_TZ directive takes precedence over Timezone.
 // @group Triggers
 //
 // Example: configure a cron expression
@@ -464,6 +471,7 @@ func (fe *FluentEvery) everyUnit(unit time.Duration) *JobBuilder {
 }
 
 // Timezone sets the zone used by this job’s cron expression and calendar filters.
+// An invalid zone produces a registration error.
 // @group Configuration
 //
 // Example: tag jobs with a timezone
@@ -905,23 +913,37 @@ func (j *JobBuilder) Observe(observer JobObserver) *JobBuilder {
 	return j
 }
 
-// location resolves explicit timezones. A nil location lets the native
-// scheduler supply its default when registering the job.
-func (j *JobBuilder) location() *time.Location {
+// cronTimezone reads the optional leading timezone directive before native parsing.
+func cronTimezone(expression string) (zone string, explicit bool, complete bool) {
+	fields := strings.Fields(expression)
+	if len(fields) == 0 {
+		return "", false, false
+	}
+	prefix, zone, found := strings.Cut(fields[0], "=")
+	explicit = found && (prefix == "CRON_TZ" || prefix == "TZ")
+	return zone, explicit, len(fields) > 1
+}
+
+// location resolves explicit timezones. A nil location selects the scheduler default.
+func (j *JobBuilder) location() (*time.Location, error) {
 	zone := j.timezone
-	if fields := strings.Fields(j.cronExpr); len(fields) != 0 {
-		if prefix, value, found := strings.Cut(fields[0], "="); found && (prefix == "CRON_TZ" || prefix == "TZ") {
-			zone = value
+	if value, explicit, complete := cronTimezone(j.cronExpr); explicit {
+		if value == "" || !complete {
+			return nil, fmt.Errorf("%w: a timezone directive requires a zone and a cron expression", gocron.ErrCronJobParse)
 		}
+		zone = value
 	}
 	if zone == "" {
-		return nil
+		return nil, nil
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		return time.Local
+		if j.cronExpr != "" {
+			err = fmt.Errorf("%w: %w", gocron.ErrCronJobParse, err)
+		}
+		return nil, fmt.Errorf("invalid schedule timezone %q: %w", zone, err)
 	}
-	return loc
+	return loc, nil
 }
 
 // withRegistrationTime captures the native scheduler's local time before a job

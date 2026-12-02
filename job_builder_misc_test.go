@@ -62,11 +62,6 @@ func TestExecCommandRunner(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestLocationFallback(t *testing.T) {
-	jb := newJobBuilder(nil).Timezone("bad/zone")
-	require.Equal(t, time.Local, jb.location())
-}
-
 // TestCommandExecutableLookupFailure reports resolution failures before starting a process.
 func TestCommandExecutableLookupFailure(t *testing.T) {
 	expected := errors.New("self executable unavailable")
@@ -79,4 +74,17 @@ func TestCommandExecutableLookupFailure(t *testing.T) {
 	err := task(context.Background())
 	require.ErrorIs(t, err, expected)
 	require.ErrorContains(t, err, "determine executable path")
+}
+
+// TestEmptyCommandTargetsFailRegistration verifies invalid targets never reach the command runner.
+func TestEmptyCommandTargetsFailRegistration(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	command := s.EveryMinute().Command("")
+	require.ErrorContains(t, command.Error(), "command or executable is required")
+	require.Nil(t, command.Job())
+	executable := s.EveryMinute().Exec(" \t")
+	require.ErrorContains(t, executable.Error(), "command or executable is required")
+	require.Nil(t, executable.Job())
+	require.Empty(t, s.Jobs())
 }

@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-308-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-313-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -355,7 +355,7 @@ scheduler.New().YearlyOn(12, 25, "06:45")
 ### <a id="command"></a>Command
 
 Command executes the current binary with the given subcommand and variadic args.
-It does not run arbitrary system executables; use Exec for that.
+Use Exec for arbitrary executables. The job context and a ten-minute timeout bound the run.
 
 ```go
 scheduler.New().Cron("0 0 * * *").Command("jobs:purge", "--force")
@@ -364,6 +364,7 @@ scheduler.New().Cron("0 0 * * *").Command("jobs:purge", "--force")
 ### <a id="exec"></a>Exec
 
 Exec runs an external executable with variadic args.
+The job context and a ten-minute timeout bound the run.
 
 ```go
 scheduler.New().Cron("0 0 * * *").Exec("/usr/bin/env", "echo", "hello")
@@ -425,6 +426,7 @@ scheduler.New().
 ### <a id="timezone"></a>Timezone
 
 Timezone sets the zone used by this job’s cron expression and calendar filters.
+An invalid zone produces a registration error.
 
 ```go
 scheduler.New().Timezone("America/New_York").Daily()
@@ -571,7 +573,7 @@ scheduler.New().Between("09:00", "17:00").EveryMinute()
 
 ### <a id="days"></a>Days
 
-Days limits the job to a specific set of weekdays.
+Days limits the job to a specific set of weekdays from Sunday through Saturday.
 
 ```go
 scheduler.New().Days(time.Monday, time.Wednesday, time.Friday).DailyAt("07:00")
@@ -1385,6 +1387,7 @@ builder.Do(func(context.Context) error { return nil })
 ### <a id="cron"></a>Cron
 
 Cron sets the cron expression for the job.
+A leading TZ or CRON_TZ directive takes precedence over Timezone.
 
 ```go
 builder := scheduler.New().Cron("15 3 * * *")
