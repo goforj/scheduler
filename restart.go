@@ -65,7 +65,7 @@ func (s *Scheduler) restart(job gocron.Job, run *scheduledRun, timeout time.Dura
 		}
 		return run.execute(ctx, true)
 	})
-	_, err := s.s.NewJob(gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), task, opts...)
+	_, err := s.state.register(s.s, gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), task, opts...)
 	if err != nil {
 		cancel()
 		if errors.Is(err, gocron.ErrWithStartDateTimePast) {

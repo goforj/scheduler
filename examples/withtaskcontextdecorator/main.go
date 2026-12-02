@@ -7,8 +7,8 @@ import (
 
 func main() {
 	// WithTaskContextDecorator sets the decorator for subsequent task invocations.
-	// Derive from the provided context to keep shutdown cancellation. Returning nil
-	// preserves the original context.
+	// The task keeps native cancellation and deadlines. Derive from the supplied
+	// context to carry existing values forward. Returning nil preserves it as is.
 
 	// Example: attach a value to each task context
 	schedule := scheduler.New()

@@ -731,3 +731,136 @@ func TestNilDistributedLockerFailsRegistration(t *testing.T) {
 	require.Nil(t, job.Job())
 	require.Empty(t, s.Jobs())
 }
+
+// TestDetachedDecoratorRetainsShutdown verifies cancellation reaches a task already running.
+func TestDetachedDecoratorRetainsShutdown(t *testing.T) {
+	type key struct{}
+	s := New().WithTaskContextDecorator(func(context.Context) context.Context {
+		return context.WithValue(context.Background(), key{}, "reports")
+	})
+	entered := make(chan any, 1)
+	stopped := make(chan error, 1)
+	job := s.EveryMinute().Do(func(ctx context.Context) error {
+		entered <- ctx.Value(key{})
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+		stopped <- ctx.Err()
+		return nil
+	})
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	require.Equal(t, "reports", receive(t, entered))
+	require.NoError(t, s.Stop())
+	require.ErrorIs(t, receive(t, stopped), context.Canceled)
+}
+
+// TestTaskContextPreservesEarlierDeadline verifies a decorator cannot extend the native deadline.
+func TestTaskContextPreservesEarlierDeadline(t *testing.T) {
+	now := time.Now()
+	native, cancelNative := context.WithDeadline(context.Background(), now.Add(time.Minute))
+	t.Cleanup(cancelNative)
+	decorated, cancelDecorated := context.WithDeadline(context.Background(), now.Add(time.Hour))
+	t.Cleanup(cancelDecorated)
+	ctx, release := withTaskContext(native, decorated)
+	t.Cleanup(release)
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	require.Equal(t, now.Add(time.Minute), deadline)
+	cancelNative()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("native cancellation did not reach the decorated context")
+	}
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+// TestRegistrationAfterShutdownReturnsCancellation verifies no phantom job is published.
+func TestRegistrationAfterShutdownReturnsCancellation(t *testing.T) {
+	s := New()
+	require.NoError(t, s.Stop())
+	job := s.EveryMinute().Do(func(context.Context) error { return nil })
+	require.ErrorIs(t, job.Error(), context.Canceled)
+	require.Nil(t, job.Job())
+	require.Empty(t, s.state.runs)
+}
+
+// TestShutdownDuringRegistrationDiscardsNativeAcknowledgment exercises a shutdown between native registration and return.
+func TestShutdownDuringRegistrationDiscardsNativeAcknowledgment(t *testing.T) {
+	s := New()
+	builder := s.EveryMinute()
+	builder.scheduler = afterRegistrationAdapter{
+		SchedulerAdapter: s.s,
+		after: func(gocron.Job) {
+			require.NoError(t, s.Stop())
+		},
+	}
+	job := builder.Do(func(context.Context) error { return nil })
+	require.ErrorIs(t, job.Error(), context.Canceled)
+	require.Nil(t, job.Job())
+	require.Empty(t, s.state.runs)
+	require.Empty(t, s.JobMetadata())
+}
+
+// TestRegistrationRejectsMissingNativeJob gives an invalid adapter result a useful error.
+func TestRegistrationRejectsMissingNativeJob(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	builder := s.EveryMinute()
+	builder.scheduler = rejectingRegistration{Scheduler: s.s}
+	job := builder.Do(func(context.Context) error { return nil })
+	require.ErrorContains(t, job.Error(), "native registration returned no job")
+	require.Nil(t, job.Job())
+	require.Empty(t, s.state.runs)
+}
+
+// TestSchedulerCommandRunnerDefaultPreservesFrameworkSetup exercises the generated application's configuration style.
+func TestSchedulerCommandRunnerDefaultPreservesFrameworkSetup(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	calls := make(chan string, 3)
+	runner := func(label string) CommandRunnerFunc {
+		return func(context.Context, string, []string) error {
+			calls <- label
+			return nil
+		}
+	}
+	s.WithCommandRunner(runner("original app runner"))
+	before := s.DailyAt("08:00").Command("reports:generate")
+	s.WithCommandRunner(runner("updated app runner"))
+	s.WithCommandRunner(nil)
+	override := s.EveryMinute().WithCommandRunner(runner("job override")).Exec("report-test")
+	after := s.Cron("30 9 * * *").Command("reports:archive")
+	for _, tc := range []struct {
+		job  *JobBuilder
+		want string
+	}{{before, "original app runner"}, {override, "job override"}, {after, "updated app runner"}} {
+		require.NoError(t, tc.job.Error())
+		require.NoError(t, tc.job.Job().RunNow())
+		require.Equal(t, tc.want, receive(t, calls))
+	}
+}
+
+// TestSchedulerCalendarClockDefaultKeepsJobOverridesLocal verifies both new-builder paths share the clock default.
+func TestSchedulerCalendarClockDefaultKeepsJobOverridesLocal(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	events := make(chan JobEvent, 4)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	sunday := func() time.Time { return time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC) }
+	monday := func() time.Time { return sunday().Add(24 * time.Hour) }
+	s.WithNowFunc(sunday)
+	s.WithNowFunc(nil)
+	task := func(context.Context) error { return nil }
+	override := s.Daily().Timezone("UTC").WithNowFunc(monday).Weekdays().Do(task)
+	regular := s.EveryDuration(time.Hour).Timezone("UTC").Weekdays().Do(task)
+	require.NoError(t, override.Error())
+	require.NoError(t, regular.Error())
+	require.NoError(t, override.Job().RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+	require.Equal(t, JobSucceeded, receive(t, events).Type)
+	require.NoError(t, regular.Job().RunNow())
+	require.Equal(t, string(JobSkipCalendar), receive(t, events).Reason)
+}

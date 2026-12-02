@@ -83,12 +83,13 @@ func newJobBuilderWithState(s SchedulerAdapter, state *runtimeState) *JobBuilder
 	if state == nil {
 		state = newRuntimeState()
 	}
+	runner, now := state.jobDefaults()
 	return &JobBuilder{
 		scheduler:     s,
 		state:         state,
 		targetKind:    jobTargetFunction,
-		commandRunner: execCommandRunner{},
-		now:           nowFunc,
+		commandRunner: runner,
+		now:           now,
 	}
 }
 
@@ -293,7 +294,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 	}
 	// Publish the policy before the native registration can invoke observers.
 	j.state.setRun(run)
-	job, err := j.scheduler.NewJob(definition, nativeTask, opts...)
+	job, err := j.state.register(j.scheduler, definition, nativeTask, opts...)
 	if err != nil {
 		j.state.removeRun(id)
 		if kind == jobScheduleCron {
@@ -483,28 +484,31 @@ func (j *JobBuilder) Timezone(zone string) *JobBuilder {
 	return j
 }
 
-// WithCommandRunner overrides command execution for jobs registered with this builder.
+// WithCommandRunner sets the default runner when called on Scheduler.
+// Call it on a job builder to override the runner for that registration.
 // @group Configuration
 //
-// Example: swap in a custom runner
+// Example: configure a runner for command jobs
 //
-//	runner := scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
-//		_ = exe
-//		_ = args
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	schedule.WithCommandRunner(scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
+//		fmt.Println(exe, args)
 //		return nil
-//	})
-//
-//	builder := scheduler.New().WithCommandRunner(runner)
-//	_ = builder
+//	}))
 func (j *JobBuilder) WithCommandRunner(r CommandRunner) *JobBuilder {
-	j = j.forJob()
 	if r != nil {
-		j.commandRunner = r
+		if j.template {
+			j.state.setCommandRunner(r)
+		} else {
+			j.commandRunner = r
+		}
 	}
-	return j
+	return j.forJob()
 }
 
-// WithNowFunc overrides the clock used by this builder’s calendar filters. It is useful for tests.
+// WithNowFunc sets the default calendar clock when called on Scheduler.
+// Call it on a job builder to override the calendar clock for that registration.
 // @group Configuration
 //
 // Example: freeze time for predicates
@@ -512,11 +516,14 @@ func (j *JobBuilder) WithCommandRunner(r CommandRunner) *JobBuilder {
 //	fixed := func() time.Time { return time.Unix(0, 0) }
 //	scheduler.New().WithNowFunc(fixed)
 func (j *JobBuilder) WithNowFunc(fn func() time.Time) *JobBuilder {
-	j = j.forJob()
 	if fn != nil {
-		j.now = fn
+		if j.template {
+			j.state.setNowFunc(fn)
+		} else {
+			j.now = fn
+		}
 	}
-	return j
+	return j.forJob()
 }
 
 // DaysOfMonth schedules the job to run on specific days of the month at a given time.

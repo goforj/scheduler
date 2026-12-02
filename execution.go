@@ -68,7 +68,9 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 			return nil
 		}
 		if decorated != nil {
-			ctx = decorated
+			taskCtx, release := withTaskContext(ctx, decorated)
+			defer release()
+			ctx = taskCtx
 		}
 	}
 
@@ -129,6 +131,21 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		r.hooks.After(ctx)
 	}
 	return err
+}
+
+// withTaskContext preserves native cancellation and deadlines alongside decorator values.
+func withTaskContext(native, decorated context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(decorated)
+	stop := context.AfterFunc(native, func() { cancel(context.Cause(native)) })
+	cancelDeadline := func() {}
+	if deadline, ok := native.Deadline(); ok {
+		ctx, cancelDeadline = context.WithDeadline(ctx, deadline)
+	}
+	return ctx, func() {
+		stop()
+		cancelDeadline()
+		cancel(nil)
+	}
 }
 
 // taskContextError checks shutdown and any cancellation added by a decorator.

@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-313-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-320-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -159,9 +159,9 @@ use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlapp
 
 ## Execution behavior
 
-- A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
+- A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Set a timezone or a job-level runner on that chain. Calling `WithCommandRunner` or `WithNowFunc` directly on the scheduler sets the default for new job builders.
 - `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. Use [`RunIf`](#runif) for a live condition that is checked on every run. A listed next run is the next trigger and may be filtered.
-- Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. If shutdown cancels a before hook's context, the attempt ends with a cancellation error before the task starts. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
+- Jobs keep scheduler cancellation and deadlines when a decorator supplies a context. Derive from the supplied context to carry its values forward. If shutdown cancels a before hook's context, the attempt ends with a cancellation error before the task starts. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
 - `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result. Removing or replacing the recurring job cancels a manual run that is still queued.
 
 To pause recurring work across replicas, configure
@@ -434,22 +434,22 @@ scheduler.New().Timezone("America/New_York").Daily()
 
 ### <a id="withcommandrunner"></a>WithCommandRunner
 
-WithCommandRunner overrides command execution for jobs registered with this builder.
+WithCommandRunner sets the default runner when called on Scheduler.
+Call it on a job builder to override the runner for that registration.
 
 ```go
-runner := scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
-	_ = exe
-	_ = args
+schedule := scheduler.New()
+defer schedule.Stop()
+schedule.WithCommandRunner(scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
+	fmt.Println(exe, args)
 	return nil
-})
-
-builder := scheduler.New().WithCommandRunner(runner)
-_ = builder
+}))
 ```
 
 ### <a id="withnowfunc"></a>WithNowFunc
 
-WithNowFunc overrides the clock used by this builder’s calendar filters. It is useful for tests.
+WithNowFunc sets the default calendar clock when called on Scheduler.
+Call it on a job builder to override the calendar clock for that registration.
 
 ```go
 fixed := func() time.Time { return time.Unix(0, 0) }
@@ -1226,8 +1226,8 @@ native.Start()
 ### <a id="withtaskcontextdecorator"></a>WithTaskContextDecorator
 
 WithTaskContextDecorator sets the decorator for subsequent task invocations.
-Derive from the provided context to keep shutdown cancellation. Returning nil
-preserves the original context.
+The task keeps native cancellation and deadlines. Derive from the supplied
+context to carry existing values forward. Returning nil preserves it as is.
 
 ```go
 schedule := scheduler.New()

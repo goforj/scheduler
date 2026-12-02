@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 )
 
@@ -60,27 +62,52 @@ type JobObserverFunc func(ctx context.Context, event JobEvent)
 func (f JobObserverFunc) OnJobEvent(ctx context.Context, event JobEvent) { f(ctx, event) }
 
 type runtimeState struct {
-	mu         sync.RWMutex
-	lifecycle  context.Context
-	stop       context.CancelFunc
-	pausedAll  bool
-	pauseStore PauseStore
-	pausedJobs map[uuid.UUID]bool
-	metadata   map[uuid.UUID]JobMetadata
-	observers  []JobObserver
-	runs       map[uuid.UUID]*scheduledRun
-	decorator  func(context.Context) context.Context
+	mu            sync.RWMutex
+	lifecycle     context.Context
+	stop          context.CancelFunc
+	pausedAll     bool
+	pauseStore    PauseStore
+	pausedJobs    map[uuid.UUID]bool
+	metadata      map[uuid.UUID]JobMetadata
+	observers     []JobObserver
+	runs          map[uuid.UUID]*scheduledRun
+	decorator     func(context.Context) context.Context
+	commandRunner CommandRunner
+	now           func() time.Time
 }
 
 func newRuntimeState() *runtimeState {
 	lifecycle, stop := context.WithCancel(context.Background())
 	return &runtimeState{
-		lifecycle:  lifecycle,
-		stop:       stop,
-		pausedJobs: make(map[uuid.UUID]bool),
-		metadata:   make(map[uuid.UUID]JobMetadata),
-		runs:       make(map[uuid.UUID]*scheduledRun),
+		lifecycle:     lifecycle,
+		commandRunner: execCommandRunner{},
+		now:           nowFunc,
+		stop:          stop,
+		pausedJobs:    make(map[uuid.UUID]bool),
+		metadata:      make(map[uuid.UUID]JobMetadata),
+		runs:          make(map[uuid.UUID]*scheduledRun),
 	}
+}
+
+// jobDefaults snapshots scheduler-wide command and clock settings for a new builder.
+func (s *runtimeState) jobDefaults() (CommandRunner, func() time.Time) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.commandRunner, s.now
+}
+
+// setCommandRunner sets the runner used by future builders.
+func (s *runtimeState) setCommandRunner(runner CommandRunner) {
+	s.mu.Lock()
+	s.commandRunner = runner
+	s.mu.Unlock()
+}
+
+// setNowFunc sets the clock used by future builders.
+func (s *runtimeState) setNowFunc(now func() time.Time) {
+	s.mu.Lock()
+	s.now = now
+	s.mu.Unlock()
 }
 
 // setPauseStore installs the optional shared flag backend.
@@ -203,6 +230,24 @@ func (s *runtimeState) emit(ctx context.Context, event JobEvent) {
 	for _, observer := range observers {
 		observer.OnJobEvent(ctx, event)
 	}
+}
+
+// register rejects native acknowledgments when shutdown prevents registration.
+func (s *runtimeState) register(scheduler SchedulerAdapter, definition gocron.JobDefinition, task gocron.Task, options ...gocron.JobOption) (gocron.Job, error) {
+	if err := s.lifecycle.Err(); err != nil {
+		return nil, err
+	}
+	job, err := scheduler.NewJob(definition, task, options...)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lifecycle.Err(); err != nil {
+		return nil, err
+	}
+	if job == nil {
+		return nil, fmt.Errorf("scheduler: native registration returned no job")
+	}
+	return job, nil
 }
 
 // setRun records the execution policy used for a job and its manual runs.
