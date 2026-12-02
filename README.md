@@ -68,21 +68,54 @@ go get github.com/redis/go-redis/v9
 
 ## Quick Start
 
-### Basic
+### Run one job
 
 ```go
-schedule := scheduler.New()
-defer schedule.Stop()
+package main
 
-schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error { return runCleanup() }) // run in-process cleanup every minute
-schedule.DailyAt("09:00").Weekdays().Name("reports:morning").Do(func(context.Context) error { return sendMorningReport() }) // weekdays at 09:00
-schedule.Cron("0 0 * * *").Command("reports:purge", "--force") // run app subcommand nightly
-schedule.Cron("*/15 * * * *").Exec("/usr/bin/env", "echo", "heartbeat") // run external executable every 15 minutes
-schedule.EveryFiveMinutes().WithoutOverlapping().Name("sync:inventory").Do(func(context.Context) error { return syncInventory() }) // prevent overlapping runs
-schedule.Cron("0 * * * *").When(func() bool { return isPrimaryNode() }).Name("rebalance").Do(func(context.Context) error { return rebalance() }) // run only when condition passes
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/goforj/scheduler/v2"
+)
+
+// main schedules a job and triggers its first run immediately.
+func main() {
+	schedule := scheduler.New()
+	defer func() {
+		if err := schedule.Stop(); err != nil {
+			log.Print(err)
+		}
+	}()
+
+	finished := make(chan struct{})
+	job := schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error {
+		fmt.Println("Cleaned up expired sessions")
+		// Output: Cleaned up expired sessions
+		close(finished)
+		return nil
+	})
+
+	if err := job.Error(); err != nil {
+		log.Fatal(err)
+	}
+
+	// Trigger the job now and wait for it to finish so the demo can exit.
+	if err := job.Job().RunNow(); err != nil {
+		log.Fatal(err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		log.Fatal("cleanup did not finish")
+	}
+}
 ```
 
-### Advanced (kitchen sink)
+### Scheduling options
 
 ```go
 schedule := scheduler.New()
