@@ -136,17 +136,14 @@ The next run time depends on when you start it.
 
 ## Distributed locking
 
-Use a [`gocron.Locker`](#withoutoverlappingwithlocker) to coordinate jobs
-across scheduler instances. Give the job the same explicit name on each
-instance and choose a lease TTL longer than the expected job runtime. To use Redis through GoForj Cache, install these modules and use
-[`NewCacheLocker`](#newcachelocker). Existing Redis clients can also use
-[`NewRedisLocker`](#newredislocker).
+Use [`NewCacheLocker`](#newcachelocker) with a [GoForj Cache driver](https://github.com/goforj/cache#drivers)
+that supports owner-aware leases. Configure each scheduler instance to use
+the same shared backend and cache prefix, give the job the same explicit name,
+and choose a lease TTL longer than the expected job runtime. The in-memory
+driver coordinates jobs within one process when they share a store.
 
-```sh
-go get github.com/goforj/cache
-go get github.com/goforj/cache/driver/rediscache
-go get github.com/redis/go-redis/v9
-```
+If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
+use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
 
 ## Execution behavior
 
