@@ -1126,11 +1126,12 @@ scheduler.New().Name("cleanup").Cron("0 0 * * *").Do(func(context.Context) error
 
 ## Development
 
-Use the repository targets so the API examples and README stay synchronized:
-
-```bash
-make test
-make test-race
-make vet
-make generate
+```sh
+make test        # Run tests and build the examples
+make test-race   # Run the suite with the race detector
+make vet         # Run static checks
+make generate    # Regenerate the README API reference and runnable examples
+make docs-watch  # Regenerate docs when Go sources change
 ```
+
+Use `make help` for all targets. Edit GoDoc to change generated examples.
