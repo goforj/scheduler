@@ -7,7 +7,7 @@ import (
 )
 
 func main() {
-	// PauseSchedule pauses a schedule by id.
+	// PauseSchedule pauses a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 
 	// Example: pause one schedule
 	schedule := scheduler.New()

@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
@@ -80,5 +82,28 @@ func TestAdminRejectsUnknownPauseAndResume(t *testing.T) {
 	require.ErrorIs(t, admin.ResumeSchedule(id.String()), gocron.ErrJobNotFound)
 	require.ErrorIs(t, admin.PauseSchedule("invalid-id"), ErrInvalidScheduleID)
 	require.ErrorIs(t, admin.ResumeSchedule("invalid-id"), ErrInvalidScheduleID)
+	require.False(t, s.IsJobPaused(id))
+}
+
+// TestAdminRejectsNativePauseAndResume verifies native tasks cannot report ineffective pause controls.
+func TestAdminRejectsNativePauseAndResume(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	native := s.GocronScheduler()
+	job, err := native.NewJob(gocron.DurationJob(time.Hour), gocron.NewTask(sampleHandler))
+	require.NoError(t, err)
+	admin := s.Admin()
+	require.ErrorIs(t, admin.PauseSchedule(job.ID().String()), errors.ErrUnsupported)
+	require.ErrorIs(t, admin.ResumeSchedule(job.ID().String()), errors.ErrUnsupported)
+	require.False(t, s.IsJobPaused(job.ID()))
+
+	fluent := s.EveryMinute().Do(sampleHandler)
+	require.NoError(t, fluent.Error())
+	id := fluent.Job().ID()
+	require.NoError(t, admin.PauseSchedule(id.String()))
+	_, err = native.Update(id, gocron.DurationJob(time.Hour), gocron.NewTask(sampleHandler))
+	require.NoError(t, err)
+	require.ErrorIs(t, admin.PauseSchedule(id.String()), errors.ErrUnsupported)
+	require.ErrorIs(t, admin.ResumeSchedule(id.String()), errors.ErrUnsupported)
 	require.False(t, s.IsJobPaused(id))
 }

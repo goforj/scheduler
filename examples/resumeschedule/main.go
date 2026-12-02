@@ -7,7 +7,7 @@ import (
 )
 
 func main() {
-	// ResumeSchedule resumes a paused schedule by id.
+	// ResumeSchedule resumes a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 
 	// Example: resume a paused schedule
 	schedule := scheduler.New()

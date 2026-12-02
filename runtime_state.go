@@ -160,6 +160,21 @@ func (s *runtimeState) resumeJob(id uuid.UUID) {
 	s.mu.Unlock()
 }
 
+// setRegisteredPause keeps native jobs and concurrently removed jobs out of the pause map.
+func (s *runtimeState) setRegisteredPause(id uuid.UUID, paused bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[id] == nil {
+		return false
+	}
+	if paused {
+		s.pausedJobs[id] = true
+	} else {
+		delete(s.pausedJobs, id)
+	}
+	return true
+}
+
 func (s *runtimeState) isJobPaused(id uuid.UUID) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

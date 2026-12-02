@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-329-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-330-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -141,7 +141,9 @@ that supports owner-aware leases. Configure each scheduler instance to use
 the same shared backend and cache prefix, give the job the same explicit name,
 and choose a lease TTL longer than the expected job runtime. The in-memory
 driver coordinates jobs within one process when they share a store. On first
-use, shared stores are checked with a disposable ownership probe.
+use, shared stores are checked with a disposable ownership probe. Give each job
+an explicit name when using gocron's scheduler-wide locker, so unrelated
+fluent jobs use distinct lock keys.
 
 For an existing shared lock namespace, see [Upgrading](#upgrading).
 
@@ -1133,7 +1135,7 @@ scheduler.New().Name("cache:refresh").HourlyAt(15)
 
 ### <a id="pauseschedule"></a>PauseSchedule
 
-PauseSchedule pauses a schedule by id.
+PauseSchedule pauses a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 
 ```go
 schedule := scheduler.New()
@@ -1153,8 +1155,9 @@ if err := schedule.Admin().PauseSchedule(job.Job().ID().String()); err != nil {
 RestartSchedule queues one immediate run of the selected job. For Scheduler
 jobs, this run bypasses pauses and calendar filters without changing them.
 Global execution limits and job locks still apply. The request expires if
-the scheduler cannot admit it within one minute. Check job events for
-lock rejection, cancellation, or admission timeout.
+the scheduler cannot admit it within one minute. Job events report job-level
+lock rejection, cancellation, and admission timeout. For scheduler-wide
+lock rejection, use gocron's AfterLockError listener.
 
 ```go
 schedule := scheduler.New()
@@ -1183,7 +1186,7 @@ case <-time.After(time.Second):
 
 ### <a id="resumeschedule"></a>ResumeSchedule
 
-ResumeSchedule resumes a paused schedule by id.
+ResumeSchedule resumes a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 
 ```go
 schedule := scheduler.New()
@@ -1314,7 +1317,7 @@ s.Observe(scheduler.JobObserverFunc(func(ctx context.Context, event scheduler.Jo
 
 ### <a id="pauseall"></a>PauseAll
 
-PauseAll pauses execution for all scheduled jobs without removing them.
+PauseAll pauses execution for all fluent jobs without removing them.
 This is universal across Do, Command, and Exec jobs.
 RunNow calls are skipped while pause is active.
 
@@ -1325,7 +1328,7 @@ _ = s.PauseAll()
 
 ### <a id="pausejob"></a>PauseJob
 
-PauseJob pauses execution for a specific scheduled job.
+PauseJob pauses execution for a specific fluent job.
 RunNow calls for that job are skipped while paused.
 
 ```go

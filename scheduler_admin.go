@@ -2,11 +2,11 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
-
 	"github.com/google/uuid"
 )
 
@@ -121,7 +121,7 @@ func (a *Admin) ListSchedules() []ScheduleInfo {
 	return out
 }
 
-// PauseSchedule pauses a schedule by id.
+// PauseSchedule pauses a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 // @group Metadata
 // Example: pause one schedule
 //
@@ -136,14 +136,10 @@ func (a *Admin) ListSchedules() []ScheduleInfo {
 //		fmt.Println(err)
 //	}
 func (a *Admin) PauseSchedule(id string) error {
-	job, err := a.findSchedule(id)
-	if err != nil {
-		return err
-	}
-	return a.s.PauseJob(job.ID())
+	return a.setSchedulePause(id, true)
 }
 
-// ResumeSchedule resumes a paused schedule by id.
+// ResumeSchedule resumes a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 // @group Metadata
 // Example: resume a paused schedule
 //
@@ -164,18 +160,27 @@ func (a *Admin) PauseSchedule(id string) error {
 //		fmt.Println(err)
 //	}
 func (a *Admin) ResumeSchedule(id string) error {
+	return a.setSchedulePause(id, false)
+}
+
+// setSchedulePause requires a job wrapped by Scheduler before updating its pause flag.
+func (a *Admin) setSchedulePause(id string, paused bool) error {
 	job, err := a.findSchedule(id)
 	if err != nil {
 		return err
 	}
-	return a.s.ResumeJob(job.ID())
+	if !a.s.state.setRegisteredPause(job.ID(), paused) {
+		return fmt.Errorf("scheduler: pause control unavailable for job %s: %w", id, errors.ErrUnsupported)
+	}
+	return nil
 }
 
 // RestartSchedule queues one immediate run of the selected job. For Scheduler
 // jobs, this run bypasses pauses and calendar filters without changing them.
 // Global execution limits and job locks still apply. The request expires if
-// the scheduler cannot admit it within one minute. Check job events for
-// lock rejection, cancellation, or admission timeout.
+// the scheduler cannot admit it within one minute. Job events report job-level
+// lock rejection, cancellation, and admission timeout. For scheduler-wide
+// lock rejection, use gocron's AfterLockError listener.
 // @group Metadata
 // Example: run a job once now
 //

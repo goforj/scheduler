@@ -6,7 +6,7 @@ import (
 )
 
 func main() {
-	// PauseJob pauses execution for a specific scheduled job.
+	// PauseJob pauses execution for a specific fluent job.
 	// RunNow calls for that job are skipped while paused.
 
 	// Example: pause one job by ID

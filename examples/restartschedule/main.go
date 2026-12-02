@@ -11,8 +11,9 @@ func main() {
 	// RestartSchedule queues one immediate run of the selected job. For Scheduler
 	// jobs, this run bypasses pauses and calendar filters without changing them.
 	// Global execution limits and job locks still apply. The request expires if
-	// the scheduler cannot admit it within one minute. Check job events for
-	// lock rejection, cancellation, or admission timeout.
+	// the scheduler cannot admit it within one minute. Job events report job-level
+	// lock rejection, cancellation, and admission timeout. For scheduler-wide
+	// lock rejection, use gocron's AfterLockError listener.
 
 	// Example: run a job once now
 	schedule := scheduler.New()

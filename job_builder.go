@@ -797,7 +797,7 @@ func (j *JobBuilder) addSkip(fn func() bool) {
 	}
 }
 
-// PauseAll pauses execution for all scheduled jobs without removing them.
+// PauseAll pauses execution for all fluent jobs without removing them.
 // This is universal across Do, Command, and Exec jobs.
 // RunNow calls are skipped while pause is active.
 // @group Runtime control
@@ -827,7 +827,7 @@ func (j *JobBuilder) ResumeAll() error {
 	return j.state.setGlobalPause(false)
 }
 
-// PauseJob pauses execution for a specific scheduled job.
+// PauseJob pauses execution for a specific fluent job.
 // RunNow calls for that job are skipped while paused.
 // @group Runtime control
 //
