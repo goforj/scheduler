@@ -55,10 +55,15 @@ func (s *Scheduler) restart(job gocron.Job, run *scheduledRun, timeout time.Dura
 		})))
 	}
 	task := gocron.NewTask(func(ctx context.Context) error {
-		if claim() {
-			return run.execute(ctx, true)
+		if !claim() {
+			return nil
 		}
-		return nil
+		// The native queue can outlive the recurring job that supplied the task.
+		if s.state.registeredRun(run.id) != run {
+			run.skipWithError(ctx, JobSkipCanceled, gocron.ErrJobNotFound)
+			return nil
+		}
+		return run.execute(ctx, true)
 	})
 	_, err := s.s.NewJob(gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), task, opts...)
 	if err != nil {

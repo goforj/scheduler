@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-264-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-265-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -151,7 +151,7 @@ use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlapp
 - A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
 - `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. A listed next run is the next trigger and may be filtered.
 - Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
-- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result, a job-lock rejection, or an admission timeout.
+- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result. Removing or replacing the recurring job cancels a manual run that is still queued.
 
 ## Runnable examples
 
@@ -1021,7 +1021,7 @@ RestartSchedule queues one immediate run of the selected job. For Scheduler
 jobs, this run bypasses pauses and calendar filters without changing them.
 Global execution limits and job locks still apply. The request expires if
 the scheduler cannot admit it within one minute. Check job events for
-the job-lock rejection or admission timeout.
+lock rejection, cancellation, or admission timeout.
 
 ### <a id="resumeschedule"></a>ResumeSchedule
 

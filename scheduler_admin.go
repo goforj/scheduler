@@ -125,7 +125,7 @@ func (a *Admin) ResumeSchedule(id string) error {
 // jobs, this run bypasses pauses and calendar filters without changing them.
 // Global execution limits and job locks still apply. The request expires if
 // the scheduler cannot admit it within one minute. Check job events for
-// the job-lock rejection or admission timeout.
+// lock rejection, cancellation, or admission timeout.
 // @group Metadata
 func (a *Admin) RestartSchedule(id string) error {
 	jobID, err := parseScheduleID(id)

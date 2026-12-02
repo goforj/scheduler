@@ -584,3 +584,39 @@ func TestNativeRegistrationFailureDiscardsRun(t *testing.T) {
 	require.Empty(t, s.state.runs)
 	require.Empty(t, s.JobMetadata())
 }
+
+// TestQueuedManualRunIsCanceledWhenJobIsRemoved verifies pending work does not outlive its schedule.
+func TestQueuedManualRunIsCanceledWhenJobIsRemoved(t *testing.T) {
+	s := New(gocron.WithLimitConcurrentJobs(1, gocron.LimitModeWait))
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	blocked := make(chan struct{}, 1)
+	release := make(chan struct{})
+	blocker := s.EveryMinute().Do(func(ctx context.Context) error {
+		blocked <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	require.NoError(t, blocker.Error())
+	require.NoError(t, blocker.Job().RunNow())
+	receive(t, blocked)
+
+	job := s.EveryMinute().Name("reports").Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	id := job.Job().ID()
+	events := make(chan JobEvent, 2)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) {
+		if event.JobID == id {
+			events <- event
+		}
+	}))
+	require.NoError(t, s.Admin().RestartSchedule(id.String()))
+	require.Eventually(t, func() bool { return s.GocronScheduler().JobsWaitingInQueue() == 1 }, time.Second, time.Millisecond)
+	require.NoError(t, s.GocronScheduler().RemoveJob(id))
+	close(release)
+	event := receive(t, events)
+	require.Equal(t, JobSkipped, event.Type)
+	require.Equal(t, string(JobSkipCanceled), event.Reason)
+}
