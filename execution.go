@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
@@ -21,41 +22,57 @@ type scheduledRun struct {
 	now            func() time.Time
 	location       *time.Location
 	withoutOverlap bool
+	locker         gocron.Locker
 	options        []gocron.JobOption
 	execution      sync.Mutex
+	attempts       atomic.Int64
 }
 
 // execute keeps the task on the scheduler's worker for the entire invocation.
-func (r *scheduledRun) execute(ctx context.Context, manual bool) {
+func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
+	if err := ctx.Err(); err != nil {
+		r.skipWithError(ctx, JobSkipCanceled, err)
+		return nil
+	}
 	if r.withoutOverlap {
 		if !r.execution.TryLock() {
 			r.skip(ctx, JobSkipOverlap)
-			return
+			return nil
 		}
 		defer r.execution.Unlock()
 	}
-	if decorate := r.state.contextDecorator(); decorate != nil {
-		if decorated := decorate(ctx); decorated != nil {
-			ctx = decorated
-		}
-	}
 	if !manual && r.state.isExecutionPaused(r.id) {
 		r.skip(ctx, JobSkipPaused)
-		return
+		return nil
 	}
 	if !manual && len(r.filters) > 0 {
-		now := r.now().In(r.location)
+		location := r.location
+		if location == nil {
+			location = time.Local
+		}
+		now := r.now().In(location)
 		for _, allowed := range r.filters {
 			if !allowed(now) {
 				r.skip(ctx, JobSkipCalendar)
-				return
+				return nil
 			}
+		}
+	}
+
+	if decorate := r.state.contextDecorator(); decorate != nil {
+		decorated := decorate(ctx)
+		if err := ctx.Err(); err != nil {
+			r.skipWithError(ctx, JobSkipCanceled, err)
+			return nil
+		}
+		if decorated != nil {
+			ctx = decorated
 		}
 	}
 
 	event := JobEvent{
 		Type: JobStarted, JobID: r.id, Name: r.name, TargetKind: r.targetKind,
-		Attempt: r.state.nextAttempt(r.id), OccurredAt: time.Now(),
+		Attempt: int(r.attempts.Add(1)), OccurredAt: time.Now(),
 	}
 	r.state.emit(ctx, event)
 
@@ -81,12 +98,18 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) {
 	if r.hooks.After != nil {
 		r.hooks.After(ctx)
 	}
+	return err
 }
 
 // skip reports a suppressed run without consuming an attempt number.
 func (r *scheduledRun) skip(ctx context.Context, reason JobSkipReason) {
+	r.skipWithError(ctx, reason, nil)
+}
+
+// skipWithError records why native admission or task execution was suppressed.
+func (r *scheduledRun) skipWithError(ctx context.Context, reason JobSkipReason, err error) {
 	r.state.emit(ctx, JobEvent{
 		Type: JobSkipped, JobID: r.id, Name: r.name, TargetKind: r.targetKind,
-		Reason: string(reason), OccurredAt: time.Now(),
+		Reason: string(reason), Error: err, OccurredAt: time.Now(),
 	})
 }

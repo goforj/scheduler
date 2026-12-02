@@ -229,13 +229,22 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		id: id, name: name, targetKind: meta.TargetKind,
 		state: j.state, task: task, hooks: j.hooks,
 		filters: slices.Clone(j.runFilters), now: j.now, location: j.location(),
-		withoutOverlap: j.withoutOverlap, options: options,
+		withoutOverlap: j.withoutOverlap, locker: j.distributedLocker, options: options,
 	}
 
-	nativeTask := gocron.NewTask(func(ctx context.Context) { run.execute(ctx, false) })
-	opts := append(slices.Clone(options), gocron.WithIdentifier(id))
+	nativeTask := gocron.NewTask(func(ctx context.Context) error { return run.execute(ctx, false) })
+	identifier := gocron.WithIdentifier(id)
+	if len(run.filters) > 0 && run.location == nil {
+		identifier = withRegistrationTime(identifier, func(now time.Time) {
+			run.location = now.Location()
+		})
+	}
+	opts := append(slices.Clone(options), identifier)
+	// Publish the policy before the native registration can invoke observers.
+	j.state.setRun(run)
 	job, err := j.scheduler.NewJob(definition, nativeTask, opts...)
 	if err != nil {
+		j.state.removeRun(id)
 		if kind == jobScheduleCron {
 			err = fmt.Errorf("failed to create job with cron expression %q: %w", expression, err)
 		}
@@ -244,8 +253,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 	}
 
 	j.lastJob = job
-	j.state.setRun(run)
-	j.recordJob(job, task)
+	j.state.setMetadata(run, j.jobMetadata(job.ID(), job.Name(), job.Tags(), task))
 
 	// Graceful reset unless .RetainState() was called
 	if !j.retainState {
@@ -751,7 +759,8 @@ func (j *JobBuilder) Observe(observer JobObserver) *JobBuilder {
 	return j
 }
 
-// location selects the same explicit cron timezone for calendar filters when present.
+// location resolves explicit timezones. A nil location lets the native
+// scheduler supply its default when registering the job.
 func (j *JobBuilder) location() *time.Location {
 	zone := j.timezone
 	if fields := strings.Fields(j.cronExpr); len(fields) != 0 {
@@ -760,13 +769,22 @@ func (j *JobBuilder) location() *time.Location {
 		}
 	}
 	if zone == "" {
-		return time.Local
+		return nil
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
 		return time.Local
 	}
 	return loc
+}
+
+// withRegistrationTime captures the native scheduler's local time before a job
+// can run. The generic parameter keeps gocron's private job type out of our code.
+func withRegistrationTime[J any, O ~func(*J, time.Time) error](option O, capture func(time.Time)) O {
+	return func(job *J, now time.Time) error {
+		capture(now)
+		return option(job, now)
+	}
 }
 
 func getEnv(key, def string) string {

@@ -27,6 +27,12 @@ const (
 	JobSkipCalendar JobSkipReason = "calendar"
 	// JobSkipOverlap reports a run suppressed because the job is already executing.
 	JobSkipOverlap JobSkipReason = "overlap"
+	// JobSkipCanceled reports a job whose context was canceled before its task started.
+	JobSkipCanceled JobSkipReason = "canceled"
+	// JobSkipLock reports a manual run rejected by its assigned locker.
+	JobSkipLock JobSkipReason = "lock"
+	// JobSkipAdmission reports a manual run that the scheduler did not admit in time.
+	JobSkipAdmission JobSkipReason = "admission_timeout"
 )
 
 type JobEvent struct {
@@ -51,20 +57,23 @@ func (f JobObserverFunc) OnJobEvent(ctx context.Context, event JobEvent) { f(ctx
 
 type runtimeState struct {
 	mu         sync.RWMutex
+	lifecycle  context.Context
+	stop       context.CancelFunc
 	pausedAll  bool
 	pausedJobs map[uuid.UUID]bool
 	metadata   map[uuid.UUID]JobMetadata
-	attempts   map[uuid.UUID]int
 	observers  []JobObserver
 	runs       map[uuid.UUID]*scheduledRun
 	decorator  func(context.Context) context.Context
 }
 
 func newRuntimeState() *runtimeState {
+	lifecycle, stop := context.WithCancel(context.Background())
 	return &runtimeState{
+		lifecycle:  lifecycle,
+		stop:       stop,
 		pausedJobs: make(map[uuid.UUID]bool),
 		metadata:   make(map[uuid.UUID]JobMetadata),
-		attempts:   make(map[uuid.UUID]int),
 		runs:       make(map[uuid.UUID]*scheduledRun),
 	}
 }
@@ -111,11 +120,14 @@ func (s *runtimeState) isExecutionPaused(id uuid.UUID) bool {
 	return s.pausedAll || s.pausedJobs[id]
 }
 
-func (s *runtimeState) setMetadata(meta JobMetadata) {
+// setMetadata publishes diagnostics only if native interop has kept the original run.
+func (s *runtimeState) setMetadata(run *scheduledRun, meta JobMetadata) {
 	s.mu.Lock()
-	meta.Tags = slices.Clone(meta.Tags)
-	s.metadata[meta.ID] = meta
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.runs[run.id] == run {
+		meta.Tags = slices.Clone(meta.Tags)
+		s.metadata[meta.ID] = meta
+	}
 }
 
 func (s *runtimeState) metadataCopy() map[uuid.UUID]JobMetadata {
@@ -140,13 +152,6 @@ func sortedMetadata(out []JobMetadata) []JobMetadata {
 	})
 
 	return out
-}
-
-func (s *runtimeState) nextAttempt(id uuid.UUID) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.attempts[id]++
-	return s.attempts[id]
 }
 
 func (s *runtimeState) addObserver(observer JobObserver) {
@@ -187,7 +192,6 @@ func (s *runtimeState) removeRun(id uuid.UUID) {
 	s.mu.Lock()
 	delete(s.runs, id)
 	delete(s.metadata, id)
-	delete(s.attempts, id)
 	delete(s.pausedJobs, id)
 	s.mu.Unlock()
 }

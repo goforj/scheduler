@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -23,31 +25,56 @@ func isManualJob(job gocron.Job) bool {
 
 // restart submits a separate invocation to gocron so global execution policy
 // and locks still apply without temporarily unpausing any recurring work.
-func (s *Scheduler) restart(job gocron.Job, run *scheduledRun) error {
+func (s *Scheduler) restart(job gocron.Job, run *scheduledRun, timeout time.Duration) error {
 	id := uuid.New()
-	cleanup := func() { _ = s.s.RemoveJob(id) }
+	pending, cancel := context.WithCancel(s.state.lifecycle)
 	var claimed atomic.Bool
-	timer := time.AfterFunc(manualRunAdmissionTimeout, func() {
-		if claimed.CompareAndSwap(false, true) {
-			cleanup()
-		}
-	})
-	task := func(ctx context.Context) {
+	// Only admission, lock rejection, or expiry can resolve a request.
+	claim := func() bool {
 		if !claimed.CompareAndSwap(false, true) {
-			return
+			return false
 		}
-		defer cleanup()
-		timer.Stop()
-		run.execute(ctx, true)
+		cancel()
+		return true
 	}
+
 	opts := append(slices.Clone(run.options),
 		gocron.WithIdentifier(id),
+		gocron.WithLimitedRuns(1),
 		gocron.WithName(job.Name()),
 		gocron.WithTags(append(slices.Clone(job.Tags()), manualRunTag)...),
 	)
-	_, err := s.s.NewJob(gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), gocron.NewTask(task), opts...)
-	if err != nil {
-		timer.Stop()
+	if run.locker != nil {
+		opts = append(opts, gocron.WithDistributedJobLocker(LockerFunc(func(ctx context.Context, name string) (gocron.Lock, error) {
+			lock, err := run.locker.Lock(ctx, name)
+			if err != nil && claim() {
+				_ = s.s.RemoveJob(id)
+				run.skipWithError(context.WithoutCancel(ctx), JobSkipLock, err)
+			}
+			return lock, err
+		})))
 	}
-	return err
+	task := gocron.NewTask(func(ctx context.Context) error {
+		if claim() {
+			return run.execute(ctx, true)
+		}
+		return nil
+	})
+	_, err := s.s.NewJob(gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), task, opts...)
+	if err != nil {
+		cancel()
+		if errors.Is(err, gocron.ErrWithStartDateTimePast) {
+			return fmt.Errorf("register manual run with a fixed global start date: use gocron.WithStartDateTimePast: %w", err)
+		}
+		return err
+	}
+	deadline, stop := context.WithTimeout(pending, timeout)
+	context.AfterFunc(deadline, func() {
+		defer stop()
+		if deadline.Err() == context.DeadlineExceeded && claim() {
+			_ = s.s.RemoveJob(id)
+			run.skipWithError(context.Background(), JobSkipAdmission, context.DeadlineExceeded)
+		}
+	})
+	return nil
 }

@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 )
 
@@ -81,15 +80,6 @@ func (j *JobBuilder) JobsInfo() []JobMetadata {
 		out = append(out, job)
 	}
 	return sortedMetadata(out)
-}
-
-// recordJob captures metadata for a registered native job.
-func (j *JobBuilder) recordJob(job gocron.Job, task any) {
-	if j.state == nil {
-		j.state = newRuntimeState()
-	}
-
-	j.state.setMetadata(j.jobMetadata(job.ID(), job.Name(), job.Tags(), task))
 }
 
 // jobMetadata takes a diagnostic snapshot of the registration options.

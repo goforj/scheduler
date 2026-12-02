@@ -484,12 +484,12 @@ func (j stubJob) NextRun() (time.Time, error)          { return time.Now(), nil 
 func (j stubJob) NextRuns(int) ([]time.Time, error)    { return nil, nil }
 func (j stubJob) RunNow() error                        { return nil }
 
-// Schedule is nil because recordJob derives the tested fallback from builder state.
+// Schedule is nil because jobMetadata derives the tested fallback from builder state.
 func (j stubJob) Schedule() gocron.JobSchedule { return nil }
 func (j stubJob) Tags() []string               { return j.tags }
 
-func TestRecordJobFallbacks(t *testing.T) {
-	t.Setenv("APP_ENV", "test")
+// TestJobMetadataFallbacks verifies command metadata when the native job omits its name.
+func TestJobMetadataFallbacks(t *testing.T) {
 	f := newJobBuilder(nil)
 	f.targetKind = jobTargetCommand
 	f.name = "cmd"
@@ -497,17 +497,11 @@ func TestRecordJobFallbacks(t *testing.T) {
 	d := time.Second
 	f.duration = &d
 
-	j := stubJob{id: uuid.New()}
-	f.recordJob(j, sampleHandler)
-
-	meta := f.JobMetadata()
-	require.Len(t, meta, 1)
-	for _, v := range meta {
-		require.Equal(t, "cmd", v.Name)
-		require.Equal(t, "cmd a", v.Command)
-		require.Equal(t, string(jobScheduleInterval), v.ScheduleType)
-		require.Equal(t, "1s", v.Schedule)
-	}
+	meta := f.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, "cmd", meta.Name)
+	require.Equal(t, "cmd a", meta.Command)
+	require.Equal(t, string(jobScheduleInterval), meta.ScheduleType)
+	require.Equal(t, "1s", meta.Schedule)
 }
 
 // TestCommandIgnoresLaterBuilderErrors guards the captured registration.
@@ -909,20 +903,13 @@ func TestDoWithoutSchedule(t *testing.T) {
 	require.Error(t, b.Error())
 }
 
-func TestRecordJobDefaults(t *testing.T) {
+// TestJobMetadataDefaults verifies the handler and target kind fallback.
+func TestJobMetadataDefaults(t *testing.T) {
 	b := newJobBuilder(nil)
 	b.targetKind = ""
-	b.state = nil
-
-	j := stubJob{id: uuid.New()}
-	b.recordJob(j, sampleHandler)
-
-	meta := b.JobMetadata()
-	require.Len(t, meta, 1)
-	for _, v := range meta {
-		require.Equal(t, string(jobTargetFunction), v.TargetKind)
-		require.Equal(t, "scheduler.sampleHandler", v.Handler)
-	}
+	meta := b.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, string(jobTargetFunction), meta.TargetKind)
+	require.Equal(t, "scheduler.sampleHandler", meta.Handler)
 }
 
 type stubSchedulerAdapter struct {

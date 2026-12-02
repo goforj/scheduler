@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
 )
 
 // Scheduler is a high-level facade that owns a gocron scheduler instance.
@@ -66,7 +67,7 @@ func NewWithError(options ...gocron.SchedulerOption) (*Scheduler, error) {
 //	s := scheduler.New()
 //	_ = s.Stop()
 func (s *Scheduler) Stop() error {
-	return s.s.Shutdown()
+	return s.Shutdown()
 }
 
 // Start starts the underlying scheduler.
@@ -88,6 +89,7 @@ func (s *Scheduler) Start() {
 //	s := scheduler.New()
 //	_ = s.Shutdown()
 func (s *Scheduler) Shutdown() error {
+	s.state.stop()
 	return s.s.Shutdown()
 }
 
@@ -120,11 +122,53 @@ func (s *Scheduler) Cron(expr string) *JobBuilder {
 	return s.newJobBuilder().Cron(expr)
 }
 
-// GocronScheduler returns the underlying gocron scheduler for advanced integration.
-// Prefer the fluent scheduler API for typical use-cases.
+// GocronScheduler exposes the native scheduler API for advanced integration.
+// A job replaced through Update becomes a native job and loses its fluent execution policy.
 // @group Interop
 func (s *Scheduler) GocronScheduler() gocron.Scheduler {
-	return s.s
+	return schedulerInterop{Scheduler: s.s, builder: s.JobBuilder}
+}
+
+// schedulerInterop clears fluent state when callers directly replace or remove native jobs.
+type schedulerInterop struct {
+	gocron.Scheduler
+	builder *JobBuilder
+}
+
+// Shutdown cancels any unadmitted manual requests before the native scheduler closes.
+func (s schedulerInterop) Shutdown() error {
+	s.builder.state.stop()
+	return s.Scheduler.Shutdown()
+}
+
+// ShutdownWithContext applies the same cleanup to deadline-bound shutdowns.
+func (s schedulerInterop) ShutdownWithContext(ctx context.Context) error {
+	s.builder.state.stop()
+	return s.Scheduler.ShutdownWithContext(ctx)
+}
+
+// Update discards the prior fluent policy only after native replacement succeeds.
+func (s schedulerInterop) Update(id uuid.UUID, definition gocron.JobDefinition, task gocron.Task, options ...gocron.JobOption) (gocron.Job, error) {
+	job, err := s.Scheduler.Update(id, definition, task, options...)
+	if err == nil && job != nil {
+		s.builder.state.removeRun(id)
+	}
+	return job, err
+}
+
+// RemoveJob releases the state owned by a successfully removed job.
+func (s schedulerInterop) RemoveJob(id uuid.UUID) error {
+	if err := s.Scheduler.RemoveJob(id); err != nil {
+		return err
+	}
+	s.builder.state.removeRun(id)
+	return nil
+}
+
+// RemoveByTags prunes fluent state after native bulk removal.
+func (s schedulerInterop) RemoveByTags(tags ...string) {
+	s.Scheduler.RemoveByTags(tags...)
+	s.builder.JobMetadata()
 }
 
 // WithTaskContextDecorator sets the decorator for subsequent task invocations.
