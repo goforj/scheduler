@@ -864,3 +864,64 @@ func TestSchedulerCalendarClockDefaultKeepsJobOverridesLocal(t *testing.T) {
 	require.NoError(t, regular.Job().RunNow())
 	require.Equal(t, string(JobSkipCalendar), receive(t, events).Reason)
 }
+
+// TestUnnamedJobLocksUseHandlerIdentity verifies unrelated handlers and their manual runs use stable keys.
+func TestUnnamedJobLocksUseHandlerIdentity(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	keys := make(chan string, 3)
+	locker := LockerFunc(func(_ context.Context, key string) (gocron.Lock, error) {
+		keys <- key
+		return LockFunc(func(context.Context) error { return nil }), nil
+	})
+	first := s.EveryMinute().WithoutOverlappingWithLocker(locker).Do(sampleHandler)
+	second := s.EveryMinute().WithoutOverlappingWithLocker(locker).Do(func(context.Context) error { return nil })
+	for _, job := range []*JobBuilder{first, second} {
+		require.NoError(t, job.Error())
+		require.NoError(t, job.Job().RunNow())
+	}
+	key, otherKey := receive(t, keys), receive(t, keys)
+	require.NotEqual(t, key, otherKey)
+	require.Contains(t, []string{key, otherKey}, "github.com/goforj/scheduler/v2.sampleHandler")
+
+	require.NoError(t, s.Admin().RestartSchedule(first.Job().ID().String()))
+	require.Equal(t, "github.com/goforj/scheduler/v2.sampleHandler", receive(t, keys))
+}
+
+// TestUnnamedJobPreservesConfiguredNativeLockName verifies gocron names take precedence.
+func TestUnnamedJobPreservesConfiguredNativeLockName(t *testing.T) {
+	s := New(gocron.WithGlobalJobOptions(gocron.WithName("native-reports")))
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	keys := make(chan string, 2)
+	locker := LockerFunc(func(_ context.Context, key string) (gocron.Lock, error) {
+		keys <- key
+		return LockFunc(func(context.Context) error { return nil }), nil
+	})
+	job := s.EveryMinute().WithoutOverlappingWithLocker(locker).Do(sampleHandler)
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	require.Equal(t, "native-reports", receive(t, keys))
+	require.NoError(t, s.Admin().RestartSchedule(job.Job().ID().String()))
+	require.Equal(t, "native-reports", receive(t, keys))
+}
+
+// TestNativeRegistrationSharesShutdownContract verifies native additions and updates reject a stopped scheduler.
+func TestNativeRegistrationSharesShutdownContract(t *testing.T) {
+	s := New()
+	native := s.GocronScheduler()
+	duration := gocron.DurationJob(time.Hour)
+	task := gocron.NewTask(func() {})
+	job, err := native.NewJob(duration, task)
+	require.NoError(t, err)
+	require.Len(t, s.Jobs(), 1)
+	id := job.ID()
+	require.NoError(t, native.Shutdown())
+
+	newJob, err := native.NewJob(duration, task)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, newJob)
+
+	updated, err := native.Update(id, duration, task)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, updated)
+}

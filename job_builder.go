@@ -267,7 +267,10 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 		withoutOverlap: j.withoutOverlap, locker: j.distributedLocker, options: options,
 	}
 
-	nativeTask := gocron.NewTask(func(ctx context.Context) error { return run.execute(ctx, false) })
+	nativeTask := func(ctx context.Context) error { return run.execute(ctx, false) }
+	if run.locker != nil && meta.Name == "" {
+		run.locker = withHandlerLockName(run.locker, nativeTask, task)
+	}
 	identifier := gocron.WithIdentifier(id)
 	if run.location == nil {
 		run.location = time.Local
@@ -294,7 +297,7 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 	}
 	// Publish the policy before the native registration can invoke observers.
 	j.state.setRun(run)
-	job, err := j.state.register(j.scheduler, definition, nativeTask, opts...)
+	job, err := j.state.register(j.scheduler, definition, gocron.NewTask(nativeTask), opts...)
 	if err != nil {
 		j.state.removeRun(id)
 		if kind == jobScheduleCron {
@@ -571,8 +574,9 @@ func (j *JobBuilder) Job() gocron.Job {
 }
 
 // WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
-// Give the job the same explicit name on each scheduler instance. A nil locker
-// fails registration. Use WithoutOverlapping for in-process protection.
+// Give the job the same explicit name on each scheduler instance. An unnamed
+// function job defaults to its handler identity unless a native name is configured.
+// A nil locker fails registration. Use WithoutOverlapping for in-process protection.
 // @group Concurrency
 //
 // Example: use a distributed locker

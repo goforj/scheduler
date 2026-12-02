@@ -234,10 +234,17 @@ func (s *runtimeState) emit(ctx context.Context, event JobEvent) {
 
 // register rejects native acknowledgments when shutdown prevents registration.
 func (s *runtimeState) register(scheduler SchedulerAdapter, definition gocron.JobDefinition, task gocron.Task, options ...gocron.JobOption) (gocron.Job, error) {
+	return s.checkRegistration(func() (gocron.Job, error) {
+		return scheduler.NewJob(definition, task, options...)
+	})
+}
+
+// checkRegistration verifies a native addition or replacement against the facade lifecycle.
+func (s *runtimeState) checkRegistration(register func() (gocron.Job, error)) (gocron.Job, error) {
 	if err := s.lifecycle.Err(); err != nil {
 		return nil, err
 	}
-	job, err := scheduler.NewJob(definition, task, options...)
+	job, err := register()
 	if err != nil {
 		return nil, err
 	}

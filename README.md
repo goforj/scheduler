@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-320-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-323-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -406,8 +406,9 @@ scheduler.New().
 ### <a id="withoutoverlappingwithlocker"></a>WithoutOverlappingWithLocker
 
 WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
-Give the job the same explicit name on each scheduler instance. A nil locker
-fails registration. Use WithoutOverlapping for in-process protection.
+Give the job the same explicit name on each scheduler instance. An unnamed
+function job defaults to its handler identity unless a native name is configured.
+A nil locker fails registration. Use WithoutOverlapping for in-process protection.
 
 ```go
 locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
@@ -1427,6 +1428,9 @@ store. Redis clients and their credentials must support `EVAL`. For another back
 owner-aware `gocron.Locker`. Quiesce older Scheduler processes before rolling
 out this change so an earlier process cannot release a newer owner's lease.
 An explicit `Name` on a `Command` or `Exec` job now selects its lock key.
+Unnamed function jobs with a job-level locker use the handler identity when
+there is no native name. Set an explicit name to keep keys stable across builds
+or to distinguish separate schedules of the same handler.
 
 Manual runs register a one-time native job and inherit global job options. If
 you set a fixed global start date, use `gocron.WithStartDateTimePast` so manual

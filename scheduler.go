@@ -175,10 +175,17 @@ func (s schedulerInterop) ShutdownWithContext(ctx context.Context) error {
 	return s.Scheduler.ShutdownWithContext(ctx)
 }
 
+// NewJob registers directly with gocron while enforcing the facade's shutdown contract.
+func (s schedulerInterop) NewJob(definition gocron.JobDefinition, task gocron.Task, options ...gocron.JobOption) (gocron.Job, error) {
+	return s.builder.state.register(s.Scheduler, definition, task, options...)
+}
+
 // Update discards the prior fluent policy only after native replacement succeeds.
 func (s schedulerInterop) Update(id uuid.UUID, definition gocron.JobDefinition, task gocron.Task, options ...gocron.JobOption) (gocron.Job, error) {
-	job, err := s.Scheduler.Update(id, definition, task, options...)
-	if err == nil && job != nil {
+	job, err := s.builder.state.checkRegistration(func() (gocron.Job, error) {
+		return s.Scheduler.Update(id, definition, task, options...)
+	})
+	if err == nil {
 		s.builder.state.removeRun(id)
 	}
 	return job, err

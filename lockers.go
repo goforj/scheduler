@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -249,6 +251,18 @@ func (s memoryLeaseStore) LockRelease(ctx context.Context, key string, owner []b
 		return false, err
 	}
 	return true, nil
+}
+
+// withHandlerLockName replaces the native wrapper's implicit name with the real handler.
+func withHandlerLockName(locker gocron.Locker, wrapper, handler func(context.Context) error) gocron.Locker {
+	wrapperName := runtime.FuncForPC(reflect.ValueOf(wrapper).Pointer()).Name()
+	handlerName := runtime.FuncForPC(reflect.ValueOf(handler).Pointer()).Name()
+	return LockerFunc(func(ctx context.Context, name string) (gocron.Lock, error) {
+		if name == wrapperName {
+			name = handlerName
+		}
+		return locker.Lock(ctx, name)
+	})
 }
 
 // RedisLocker is a simple gocron Locker backed by redis NX locks.

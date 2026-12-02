@@ -8,8 +8,9 @@ import (
 
 func main() {
 	// WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
-	// Give the job the same explicit name on each scheduler instance. A nil locker
-	// fails registration. Use WithoutOverlapping for in-process protection.
+	// Give the job the same explicit name on each scheduler instance. An unnamed
+	// function job defaults to its handler identity unless a native name is configured.
+	// A nil locker fails registration. Use WithoutOverlapping for in-process protection.
 
 	// Example: use a distributed locker
 	locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
