@@ -111,12 +111,10 @@ func main() {
 Schedule your app's `generateReports(ctx)` function using the scheduler above.
 
 ```go
-// Run at 10:30 a.m. New York time, Monday through Friday.
-report := schedule.
+// Run at 10:30 a.m. New York time on weekdays and prevent overlapping reports.
+report := schedule.Cron("30 10 * * 1-5").
 	Name("reports:generate").
 	Timezone("America/New_York").
-	Cron("30 10 * * 1-5").
-	// Keep report generation to one run at a time.
 	WithoutOverlapping().
 	Do(generateReports)
 if err := report.Error(); err != nil {
@@ -127,7 +125,7 @@ if err := report.Error(); err != nil {
 You can also schedule a subcommand of your CLI.
 
 ```go
-// Run this binary's billing:reconcile command every day at 3 a.m.
+// Run this binary's billing:reconcile command daily at 3 a.m. local time.
 reconcile := schedule.DailyAt("03:00").Command("billing:reconcile", "--retry=3")
 if err := reconcile.Error(); err != nil {
 	log.Fatal(err)
@@ -143,7 +141,18 @@ when they will run.
 schedule.PrintJobsList()
 ```
 
-[Run the heartbeat table example](./examples/printjobslist/main.go).
+The [runnable heartbeat example](./examples/printjobslist/main.go) shows one row.
+The next run time depends on when you start it.
+
+```text
++------------------------------------------------------------------------------------------+
+| Scheduler Jobs › (1)
++-----------+----------+----------+-----------------------+--------------------+-----------+
+| Name      | Type     | Schedule | Handler               | Next Run           | Tags      |
++-----------+----------+----------+-----------------------+--------------------+-----------+
+| heartbeat | function | every 1s | main.main (anon func) | in 1s Dec 2 2:24AM | env=local |
++-----------+----------+----------+-----------------------+--------------------+-----------+
+```
 
 ## Runnable examples
 
