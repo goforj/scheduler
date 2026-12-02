@@ -161,12 +161,13 @@ func TestCacheLockerRejectsWrappedBlindRelease(t *testing.T) {
 // trackedOwnedStore supplies owner-aware operations and tracks probe use.
 type trackedOwnedStore struct {
 	memoryLeaseStore
-	acquisitions int
-	releases     int
-	failAcquire  error
-	denyAcquire  bool
-	failRelease  error
-	loseLease    bool
+	acquisitions  int
+	releases      int
+	failAcquire   error
+	denyAcquire   bool
+	failRelease   error
+	failReleaseAt int
+	loseLease     bool
 }
 
 // Driver exercises the shared-store path with a deterministic backing store.
@@ -187,7 +188,7 @@ func (s *trackedOwnedStore) LockAcquire(ctx context.Context, key string, owner [
 // LockRelease counts ownership comparisons made by the probe and the job.
 func (s *trackedOwnedStore) LockRelease(ctx context.Context, key string, owner []byte) (bool, error) {
 	s.releases++
-	if s.failRelease != nil {
+	if s.releases == s.failReleaseAt {
 		return false, s.failRelease
 	}
 	if s.loseLease {
@@ -232,7 +233,8 @@ func TestCacheLockerRejectsIncompleteOwnershipProbe(t *testing.T) {
 		want  error
 	}{
 		{"cannot acquire probe", trackedOwnedStore{denyAcquire: true}, ErrLockOwnershipUnsupported},
-		{"cannot release probe", trackedOwnedStore{failRelease: transient}, transient},
+		{"cannot compare wrong owner", trackedOwnedStore{failRelease: transient, failReleaseAt: 1}, transient},
+		{"cannot release probe", trackedOwnedStore{failRelease: transient, failReleaseAt: 2}, transient},
 		{"owner token lost", trackedOwnedStore{loseLease: true}, ErrLockOwnershipUnsupported},
 	}
 	for _, tc := range cases {

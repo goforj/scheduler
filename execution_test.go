@@ -523,3 +523,64 @@ func TestTaskErrorsReachNativeListeners(t *testing.T) {
 		require.ErrorIs(t, failed.Error, taskErr)
 	}
 }
+
+// TestRestartSkipsWhileRecurringTaskRuns proves the two native job IDs share the same overlap guard.
+func TestRestartSkipsWhileRecurringTaskRuns(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	started := make(chan struct{}, 1)
+	events := make(chan JobEvent, 4)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	job := s.EveryMinute().WithoutOverlapping().Do(func(ctx context.Context) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil
+	})
+	require.NoError(t, job.Error())
+	require.NoError(t, job.Job().RunNow())
+	receive(t, started)
+	require.Equal(t, JobStarted, receive(t, events).Type)
+
+	require.NoError(t, s.Admin().RestartSchedule(job.Job().ID().String()))
+	event := receive(t, events)
+	require.Equal(t, job.Job().ID(), event.JobID)
+	require.Equal(t, JobSkipped, event.Type)
+	require.Equal(t, string(JobSkipOverlap), event.Reason)
+	require.Eventually(t, func() bool { return len(s.GocronScheduler().Jobs()) == 1 }, time.Second, time.Millisecond)
+}
+
+// TestExpiredManualRequestCannotRunAfterLockAcquisition verifies late admission cannot run the task.
+func TestExpiredManualRequestCannotRunAfterLockAcquisition(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	events := make(chan JobEvent, 2)
+	released := make(chan struct{}, 1)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	locker := LockerFunc(func(ctx context.Context, _ string) (gocron.Lock, error) {
+		<-ctx.Done()
+		return LockFunc(func(_ context.Context) error {
+			released <- struct{}{}
+			return nil
+		}), nil
+	})
+	job := s.EveryMinute().WithoutOverlappingWithLocker(locker).Do(func(context.Context) error { return nil })
+	require.NoError(t, job.Error())
+	run := s.state.registeredRun(job.Job().ID())
+	require.NoError(t, s.restart(job.Job(), run, 100*time.Millisecond))
+	receive(t, released)
+	event := receive(t, events)
+	require.Equal(t, JobSkipped, event.Type)
+	require.Equal(t, string(JobSkipAdmission), event.Reason)
+	require.Zero(t, run.attempts.Load())
+}
+
+// TestNativeRegistrationFailureDiscardsRun verifies a rejected job retains no execution state.
+func TestNativeRegistrationFailureDiscardsRun(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	job := s.Cron("not a cron").Do(func(context.Context) error { return nil })
+	require.ErrorIs(t, job.Error(), gocron.ErrCronJobParse)
+	require.Nil(t, job.Job())
+	require.Empty(t, s.state.runs)
+	require.Empty(t, s.JobMetadata())
+}
