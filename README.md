@@ -68,7 +68,7 @@ go get github.com/redis/go-redis/v9
 
 ## Quick Start
 
-### Run one job
+Run a job every second and press Ctrl+C to stop the scheduler.
 
 ```go
 package main
@@ -77,40 +77,31 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
+	"os"
+	"os/signal"
 
 	"github.com/goforj/scheduler/v2"
 )
 
-// main schedules a job and triggers its first run immediately.
+// main prints a heartbeat until interrupted.
 func main() {
-	schedule := scheduler.New()
-	defer func() {
-		if err := schedule.Stop(); err != nil {
-			log.Print(err)
-		}
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 
-	finished := make(chan struct{})
-	job := schedule.EveryMinute().Name("cleanup").Do(func(context.Context) error {
-		fmt.Println("Cleaned up expired sessions")
-		// Output: Cleaned up expired sessions
-		close(finished)
+	schedule := scheduler.New()
+	job := schedule.EverySecond().Do(func(context.Context) error {
+		fmt.Println("heartbeat")
+		// Output: heartbeat
 		return nil
 	})
-
 	if err := job.Error(); err != nil {
 		log.Fatal(err)
 	}
 
-	// Trigger the job now and wait for it to finish so the demo can exit.
-	if err := job.Job().RunNow(); err != nil {
+	// Keep the scheduler running until Ctrl+C.
+	<-ctx.Done()
+	if err := schedule.Stop(); err != nil {
 		log.Fatal(err)
-	}
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		log.Fatal("cleanup did not finish")
 	}
 }
 ```
