@@ -7,6 +7,7 @@ import (
 
 func main() {
 	// Cron sets the cron expression for the job.
+	// A leading TZ or CRON_TZ directive takes precedence over Timezone.
 
 	// Example: configure a cron expression
 	builder := scheduler.New().Cron("15 3 * * *")

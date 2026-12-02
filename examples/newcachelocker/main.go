@@ -10,6 +10,9 @@ import (
 
 func main() {
 	// NewCacheLocker creates a CacheLocker with a cache lock client and TTL.
+	// The client must expose an owner-aware store or implement its acquisition
+	// and release operations directly. In-memory stores coordinate within one process.
+	// On first use, shared stores are checked with a disposable lease.
 	// The ttl is a lease duration: when it expires, another worker may acquire the
 	// same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 	// safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.

@@ -38,9 +38,11 @@ func newTestScheduler(clock *clockwork.FakeClock) gocron.Scheduler {
 	return s
 }
 
-func waitForJob(clock *clockwork.FakeClock, d time.Duration) {
+// waitForJob advances the clock and waits for the task's observable checkpoint.
+func waitForJob(t *testing.T, clock *clockwork.FakeClock, d time.Duration, ready func() bool) {
+	t.Helper()
 	clock.Advance(d)
-	time.Sleep(10 * time.Millisecond)
+	require.Eventually(t, ready, 2*time.Second, time.Millisecond)
 }
 
 func sampleHandler(context.Context) error { return nil }
@@ -56,7 +58,7 @@ func TestEverySecond_Do(t *testing.T) {
 		EverySecond().
 		Do(func(context.Context) error { called.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, called.Load)
 	require.True(t, called.Load())
 	s.Shutdown()
 }
@@ -482,43 +484,48 @@ func (j stubJob) NextRun() (time.Time, error)          { return time.Now(), nil 
 func (j stubJob) NextRuns(int) ([]time.Time, error)    { return nil, nil }
 func (j stubJob) RunNow() error                        { return nil }
 
-// Schedule is nil because recordJob derives the tested fallback from builder state.
+// Schedule is nil because jobMetadata derives the tested fallback from builder state.
 func (j stubJob) Schedule() gocron.JobSchedule { return nil }
 func (j stubJob) Tags() []string               { return j.tags }
 
-func TestRecordJobFallbacks(t *testing.T) {
-	t.Setenv("APP_ENV", "test")
+// TestJobMetadataFallbacks verifies command metadata when the native job omits its name.
+func TestJobMetadataFallbacks(t *testing.T) {
 	f := newJobBuilder(nil)
 	f.targetKind = jobTargetCommand
-	f.name = "cmd"
+	f.commandTarget = "cmd"
 	f.commandArgs = []string{"a"}
 	d := time.Second
 	f.duration = &d
 
-	j := stubJob{id: uuid.New()}
-	f.recordJob(j, sampleHandler)
-
-	meta := f.JobMetadata()
-	require.Len(t, meta, 1)
-	for _, v := range meta {
-		require.Equal(t, "cmd", v.Name)
-		require.Equal(t, "cmd a", v.Command)
-		require.Equal(t, string(jobScheduleInterval), v.ScheduleType)
-		require.Equal(t, "1s", v.Schedule)
-	}
+	meta := f.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, "cmd", meta.Name)
+	require.Equal(t, "cmd a", meta.Command)
+	require.Equal(t, string(jobScheduleInterval), meta.ScheduleType)
+	require.Equal(t, "1s", meta.Schedule)
 }
 
-func TestCommandRunNowWithLateError(t *testing.T) {
-	t.Setenv("SCHEDULER_TEST_NO_EXEC", "1")
-	clock := clockwork.NewFakeClock()
-	s := newTestScheduler(clock)
+// TestCommandIgnoresLaterBuilderErrors guards the captured registration.
+func TestCommandIgnoresLaterBuilderErrors(t *testing.T) {
+	s := newTestScheduler(clockwork.NewFakeClock())
 	defer s.Shutdown()
+	ran := make(chan []string, 1)
 
-	f := newJobBuilder(s)
+	f := newJobBuilder(s).WithCommandRunner(CommandRunnerFunc(func(_ context.Context, _ string, args []string) error {
+		ran <- args
+		return nil
+	}))
 	f.Cron("0 0 * * *").Command("hello:world")
-
-	f.err = fmt.Errorf("late err")
-	require.NoError(t, f.Job().RunNow())
+	require.NoError(t, f.Error())
+	job := f.Job()
+	f.DailyAt("invalid")
+	require.Error(t, f.Error())
+	require.NoError(t, job.RunNow())
+	select {
+	case args := <-ran:
+		require.Equal(t, []string{"hello:world"}, args)
+	case <-time.After(time.Second):
+		t.Fatal("command did not run")
+	}
 }
 
 func TestDoWithPresetErrorSkipsScheduling(t *testing.T) {
@@ -545,7 +552,7 @@ func TestHooksRunForFunctionTasks(t *testing.T) {
 		EverySecond().
 		Do(func(context.Context) error { return nil })
 
-	waitForJob(clock, 3*time.Second)
+	waitForJob(t, clock, 3*time.Second, after.Load)
 
 	require.True(t, before.Load())
 	require.True(t, after.Load())
@@ -570,7 +577,7 @@ func TestFailureHookReceivesError(t *testing.T) {
 		EverySecond().
 		Do(func(context.Context) error { return expectedErr })
 
-	waitForJob(clock, 3*time.Second)
+	waitForJob(t, clock, 3*time.Second, func() bool { return receivedErr.Load() != nil })
 
 	require.True(t, failureCalled.Load())
 	got := receivedErr.Load()
@@ -621,7 +628,7 @@ func TestDayConstraintsAndBetween(t *testing.T) {
 		EverySecond().
 		Do(func(context.Context) error { unlessBetweenSkipped.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, func() bool { return weekdayCalled.Load() && betweenCalled.Load() })
 
 	require.True(t, weekdayCalled.Load())
 	require.False(t, weekendCalled.Load())
@@ -654,7 +661,7 @@ func TestSpecificDayHelpers(t *testing.T) {
 		EverySecond().
 		Do(func(context.Context) error { tuesdayCalled.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, tuesdayCalled.Load)
 
 	require.False(t, mondayCalled.Load())
 	require.True(t, tuesdayCalled.Load())
@@ -676,7 +683,7 @@ func TestSundayHelper(t *testing.T) {
 	newJobBuilder(s).Timezone("UTC").Sundays().EverySecond().Do(func(context.Context) error { sundayCalled.Store(true); return nil })
 	newJobBuilder(s).Timezone("UTC").Saturdays().EverySecond().Do(func(context.Context) error { saturdayCalled.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, sundayCalled.Load)
 
 	require.True(t, sundayCalled.Load())
 	require.False(t, saturdayCalled.Load())
@@ -699,7 +706,7 @@ func TestMidweekHelpers(t *testing.T) {
 	newJobBuilder(s).Timezone("UTC").Thursdays().EverySecond().Do(func(context.Context) error { thuCalled.Store(true); return nil })
 	newJobBuilder(s).Timezone("UTC").Fridays().EverySecond().Do(func(context.Context) error { friCalled.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, thuCalled.Load)
 
 	require.False(t, wedCalled.Load())
 	require.True(t, thuCalled.Load())
@@ -746,7 +753,7 @@ func TestBetweenCrossesMidnight(t *testing.T) {
 	newJobBuilder(s).Timezone("UTC").Between("23:00", "02:00").EverySecond().Do(func(context.Context) error { betweenCalled.Store(true); return nil })
 	newJobBuilder(s).Timezone("UTC").UnlessBetween("23:00", "02:00").EverySecond().Do(func(context.Context) error { unlessBetweenCalled.Store(true); return nil })
 
-	waitForJob(clock, time.Second)
+	waitForJob(t, clock, time.Second, betweenCalled.Load)
 
 	require.True(t, betweenCalled.Load())
 	require.False(t, unlessBetweenCalled.Load())
@@ -847,11 +854,6 @@ func TestAddWhenSkipNilAndCombine(t *testing.T) {
 	require.True(t, b.skipFunc())
 }
 
-func TestLocationInvalidZoneFallsBack(t *testing.T) {
-	b := newJobBuilder(nil).Timezone("Invalid/Zone")
-	require.Equal(t, time.Local, b.location())
-}
-
 func TestFriendlyFuncNameNil(t *testing.T) {
 	var f func()
 	require.Equal(t, "", friendlyFuncName(f))
@@ -862,15 +864,13 @@ func TestBetweenUnlessBetweenValid(t *testing.T) {
 
 	b := newJobBuilder(nil).Timezone("UTC").WithNowFunc(fixed).Between("01:00", "02:00")
 	require.NoError(t, b.Error())
-	require.NotNil(t, b.whenFunc)
-	// 01:30 is inside window
-	require.True(t, b.whenFunc())
+	require.Len(t, b.runFilters, 1)
+	require.True(t, b.runFilters[0](fixed()))
 
 	b = newJobBuilder(nil).Timezone("UTC").WithNowFunc(fixed).UnlessBetween("22:00", "23:00")
 	require.NoError(t, b.Error())
-	require.NotNil(t, b.skipFunc)
-	// 01:30 is outside skip window
-	require.False(t, b.skipFunc())
+	require.Len(t, b.runFilters, 1)
+	require.True(t, b.runFilters[0](fixed()))
 }
 
 func TestCommandRunInBackgroundBranch(t *testing.T) {
@@ -898,20 +898,13 @@ func TestDoWithoutSchedule(t *testing.T) {
 	require.Error(t, b.Error())
 }
 
-func TestRecordJobDefaults(t *testing.T) {
+// TestJobMetadataDefaults verifies the handler and target kind fallback.
+func TestJobMetadataDefaults(t *testing.T) {
 	b := newJobBuilder(nil)
 	b.targetKind = ""
-	b.state = nil
-
-	j := stubJob{id: uuid.New()}
-	b.recordJob(j, sampleHandler)
-
-	meta := b.JobMetadata()
-	require.Len(t, meta, 1)
-	for _, v := range meta {
-		require.Equal(t, string(jobTargetFunction), v.TargetKind)
-		require.Equal(t, "scheduler.sampleHandler", v.Handler)
-	}
+	meta := b.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, string(jobTargetFunction), meta.TargetKind)
+	require.Equal(t, "scheduler.sampleHandler", meta.Handler)
 }
 
 type stubSchedulerAdapter struct {
@@ -964,6 +957,20 @@ func TestFriendlyFuncNameAnonAndLocationValid(t *testing.T) {
 	name := friendlyFuncName(func() {})
 	require.Contains(t, name, "anon func")
 
-	loc := newJobBuilder(nil).Timezone("America/New_York").location()
+	loc, err := newJobBuilder(nil).Timezone("America/New_York").location()
+	require.NoError(t, err)
 	require.Equal(t, "America/New_York", loc.String())
+}
+
+// TestZeroBuilderPauseAndMetadata verifies inspection and manual control before registration.
+func TestZeroBuilderPauseAndMetadata(t *testing.T) {
+	var builder JobBuilder
+	require.Empty(t, builder.JobMetadata())
+	require.NoError(t, builder.PauseAll())
+	require.True(t, builder.IsPausedAll())
+
+	builder.name = "reporting"
+	metadata := builder.jobMetadata(uuid.New(), "", nil, sampleHandler)
+	require.Equal(t, "reporting", metadata.Name)
+	require.Contains(t, metadata.Handler, "sampleHandler")
 }

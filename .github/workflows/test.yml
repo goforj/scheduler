@@ -27,13 +27,21 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
-      - name: Install dependencies
-        run: go mod tidy
+      - name: Check module files
+        run: go mod tidy -diff
 
-      - name: Run tests
-        run: go test ./... -v
+      - name: Vet
+        run: make vet
 
-      - name: Run tests with coverage
+      - name: Run tests with race detection
+        run: make test-race
+
+      - name: Check generated documentation
+        run: |
+          make generate
+          git diff --exit-code -- README.md examples
+
+      - name: Measure library coverage
         run: go test -coverprofile=coverage.txt
 
       - name: Upload results to Codecov

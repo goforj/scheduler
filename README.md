@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-224-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-330-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -136,16 +136,46 @@ The next run time depends on when you start it.
 
 ## Distributed locking
 
-Use a [`gocron.Locker`](#withoutoverlappingwithlocker) to coordinate jobs
-across scheduler instances. To use your GoForj Cache store as the lock backend,
-see [`NewCacheLocker`](#newcachelocker). For Redis, install the cache module,
-its Redis driver, and the Redis client.
+Use [`NewCacheLocker`](#newcachelocker) with a [GoForj Cache driver](https://github.com/goforj/cache#drivers)
+that supports owner-aware leases. Configure each scheduler instance to use
+the same shared backend and cache prefix, give the job the same explicit name,
+and choose a lease TTL longer than the expected job runtime. The in-memory
+driver coordinates jobs within one process when they share a store. On first
+use, shared stores are checked with a disposable ownership probe. Give each job
+an explicit name when using gocron's scheduler-wide locker, so unrelated
+fluent jobs use distinct lock keys.
 
-```sh
-go get github.com/goforj/cache
-go get github.com/goforj/cache/driver/rediscache
-go get github.com/redis/go-redis/v9
-```
+For an existing shared lock namespace, see [Upgrading](#upgrading).
+
+The lease is released when the job finishes. A replica that triggers the same
+occurrence later can start it after that release. Use
+[`OncePerOccurrence`](#onceperoccurrence) to keep a dispatch claim beyond task
+completion. Give each job a unique name in the shared cache namespace. Every
+replica uses that name and the same logical occurrence ID. Retain claims past
+the latest expected duplicate and use a store configured to keep them. The caller supplies
+the ID, such as the date of the report being generated. Derive the ID from
+the work itself if execution can slip into a different reporting period.
+A failed or interrupted
+task keeps its claim until expiry. A manual admin run can retry it explicitly.
+
+If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
+use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
+
+## Execution behavior
+
+- A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Set a timezone or a job-level runner on that chain. Calling `WithCommandRunner` or `WithNowFunc` directly on the scheduler sets the default for new job builders.
+- `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. Use [`RunIf`](#runif) for a live condition that is checked on every run. A listed next run is the next trigger and may be filtered.
+- Jobs keep scheduler cancellation and deadlines when a decorator supplies a context. Derive from the supplied context to carry its values forward. If shutdown cancels a before hook's context, the attempt ends with a cancellation error before the task starts. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
+- `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result. Removing or replacing the recurring job cancels a manual run that is still queued.
+
+To pause recurring work across replicas, configure
+[`WithPauseStore`](#withpausestore). Each replica reads the same flag before running
+a task. [`NewCachePauseStore`](#newcachepausestore) retains it until the configured
+TTL or an explicit resume. Use a persistent implementation of `PauseStore` for
+a pause that must survive cache eviction and last until resumed. A backend
+read error suppresses recurring runs and appears in the skip event and native
+gocron error listeners. The Cache null driver is rejected for pause flags and
+occurrence claims.
 
 ## Runnable examples
 
@@ -158,39 +188,28 @@ The test suite checks that they build.
 
 | Group | Functions |
 |------:|-----------|
-| **Adapters** | [Lock](#lock) · [Run](#run) · [Unlock](#unlock) |
+| **Adapters** | [Run](#run) · [Unlock](#unlock) |
 | **Calendar** | [Daily](#daily) · [DailyAt](#dailyat) · [DaysOfMonth](#daysofmonth) · [LastDayOfMonth](#lastdayofmonth) · [Monthly](#monthly) · [MonthlyOn](#monthlyon) · [Quarterly](#quarterly) · [QuarterlyOn](#quarterlyon) · [TwiceDaily](#twicedaily) · [TwiceDailyAt](#twicedailyat) · [TwiceMonthly](#twicemonthly) · [Weekly](#weekly) · [WeeklyOn](#weeklyon) · [Yearly](#yearly) · [YearlyOn](#yearlyon) |
 | **Commands** | [Command](#command) · [Exec](#exec) |
-| **Concurrency** | [WithoutOverlapping](#withoutoverlapping) · [WithoutOverlappingWithLocker](#withoutoverlappingwithlocker) |
+| **Concurrency** | [OncePerOccurrence](#onceperoccurrence) · [WithoutOverlapping](#withoutoverlapping) · [WithoutOverlappingWithLocker](#withoutoverlappingwithlocker) |
 | **Configuration** | [Timezone](#timezone) · [WithCommandRunner](#withcommandrunner) · [WithNowFunc](#withnowfunc) |
 | **Construction** | [New](#new) · [NewWithError](#newwitherror) |
 | **Diagnostics** | [CronExpr](#cronexpr) · [Error](#error) · [Job](#job) · [Jobs](#jobs) · [PrintJobsList](#printjobslist) |
 | **Execution** | [RunInBackground](#runinbackground) |
-| **Filters** | [Between](#between) · [Days](#days) · [Environments](#environments) · [Fridays](#fridays) · [Mondays](#mondays) · [Saturdays](#saturdays) · [Skip](#skip) · [Sundays](#sundays) · [Thursdays](#thursdays) · [Tuesdays](#tuesdays) · [UnlessBetween](#unlessbetween) · [Wednesdays](#wednesdays) · [Weekdays](#weekdays) · [Weekends](#weekends) · [When](#when) |
+| **Filters** | [Between](#between) · [Days](#days) · [Environments](#environments) · [Fridays](#fridays) · [Mondays](#mondays) · [RunIf](#runif) · [Saturdays](#saturdays) · [Skip](#skip) · [Sundays](#sundays) · [Thursdays](#thursdays) · [Tuesdays](#tuesdays) · [UnlessBetween](#unlessbetween) · [Wednesdays](#wednesdays) · [Weekdays](#weekdays) · [Weekends](#weekends) · [When](#when) |
 | **Hooks** | [After](#after) · [Before](#before) · [OnFailure](#onfailure) · [OnSuccess](#onsuccess) |
 | **Interop** | [GocronScheduler](#gocronscheduler) |
 | **Intervals** | [Every](#every) · [EveryDuration](#everyduration) · [EveryFifteenMinutes](#everyfifteenminutes) · [EveryFifteenSeconds](#everyfifteenseconds) · [EveryFiveMinutes](#everyfiveminutes) · [EveryFiveSeconds](#everyfiveseconds) · [EveryFourHours](#everyfourhours) · [EveryFourMinutes](#everyfourminutes) · [EveryMinute](#everyminute) · [EveryOddHour](#everyoddhour) · [EverySecond](#everysecond) · [EverySixHours](#everysixhours) · [EveryTenMinutes](#everytenminutes) · [EveryTenSeconds](#everytenseconds) · [EveryThirtyMinutes](#everythirtyminutes) · [EveryThirtySeconds](#everythirtyseconds) · [EveryThreeHours](#everythreehours) · [EveryThreeMinutes](#everythreeminutes) · [EveryTwentySeconds](#everytwentyseconds) · [EveryTwoHours](#everytwohours) · [EveryTwoMinutes](#everytwominutes) · [EveryTwoSeconds](#everytwoseconds) · [Hourly](#hourly) · [HourlyAt](#hourlyat) · [Hours](#hours) · [Minutes](#minutes) · [Seconds](#seconds) |
 | **Lifecycle** | [Shutdown](#shutdown) · [Start](#start) · [Stop](#stop) |
-| **Locking** | [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
+| **Locking** | [Lock](#lock) · [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
 | **Metadata** | [Admin](#admin) · [JobMetadata](#jobmetadata) · [JobsInfo](#jobsinfo) · [ListSchedules](#listschedules) · [Name](#name) · [PauseSchedule](#pauseschedule) · [RestartSchedule](#restartschedule) · [ResumeSchedule](#resumeschedule) |
-| **Other** | [WithTaskContextDecorator](#withtaskcontextdecorator) |
-| **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) |
+| **Other** | [NewJobBuilder](#newjobbuilder) · [WithTaskContextDecorator](#withtaskcontextdecorator) |
+| **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [NewCachePauseStore](#newcachepausestore) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) · [WithPauseStore](#withpausestore) |
 | **State management** | [RetainState](#retainstate) |
 | **Triggers** | [Cron](#cron) · [Do](#do) |
 
 
 ## Adapters
-
-### <a id="lock"></a>Lock
-
-Lock invokes the underlying function.
-
-```go
-client := redis.NewClient(&redis.Options{})
-locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-lock, _ := locker.Lock(context.Background(), "job")
-_ = lock.Unlock(context.Background())
-```
 
 ### <a id="run"></a>Run
 
@@ -340,7 +359,7 @@ scheduler.New().YearlyOn(12, 25, "06:45")
 ### <a id="command"></a>Command
 
 Command executes the current binary with the given subcommand and variadic args.
-It does not run arbitrary system executables; use Exec for that.
+Use Exec for arbitrary executables. The job context and a ten-minute timeout bound the run.
 
 ```go
 scheduler.New().Cron("0 0 * * *").Command("jobs:purge", "--force")
@@ -349,12 +368,33 @@ scheduler.New().Cron("0 0 * * *").Command("jobs:purge", "--force")
 ### <a id="exec"></a>Exec
 
 Exec runs an external executable with variadic args.
+The job context and a ten-minute timeout bound the run.
 
 ```go
 scheduler.New().Cron("0 0 * * *").Exec("/usr/bin/env", "echo", "hello")
 ```
 
 ## Concurrency
+
+### <a id="onceperoccurrence"></a>OncePerOccurrence
+
+OncePerOccurrence keeps one claim for a named job and caller-supplied occurrence ID.
+All replicas must return the same ID for the same logical occurrence and share the store.
+Retain claims longer than the maximum duplicate arrival window. Manual admin runs bypass claims.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+store := cache.NewMemoryStore(context.Background())
+job := schedule.DailyAt("09:00").Timezone("UTC").Name("reports:daily").
+	OncePerOccurrence(store, 48*time.Hour, func(context.Context) (string, error) {
+		// Use the reporting date in UTC as the occurrence ID.
+		return time.Now().UTC().Format(time.DateOnly), nil
+	}).Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="withoutoverlapping"></a>WithoutOverlapping
 
@@ -369,7 +409,10 @@ scheduler.New().
 
 ### <a id="withoutoverlappingwithlocker"></a>WithoutOverlappingWithLocker
 
-WithoutOverlappingWithLocker ensures the job does not run concurrently across distributed systems using the provided locker.
+WithoutOverlappingWithLocker prevents concurrent runs while the shared lease is held.
+Give the job the same explicit name on each scheduler instance. An unnamed
+function job defaults to its handler identity unless a native name is configured.
+A nil locker fails registration. Use WithoutOverlapping for in-process protection.
 
 ```go
 locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Lock, error) {
@@ -377,6 +420,7 @@ locker := scheduler.LockerFunc(func(ctx context.Context, key string) (gocron.Loc
 })
 
 scheduler.New().
+	Name("reports:generate").
 	WithoutOverlappingWithLocker(locker).
 	EveryMinute().
 	Do(func(context.Context) error { return nil })
@@ -386,7 +430,8 @@ scheduler.New().
 
 ### <a id="timezone"></a>Timezone
 
-Timezone sets a timezone string for the job (not currently applied to gocron Scheduler).
+Timezone sets the zone used by this job’s cron expression and calendar filters.
+An invalid zone produces a registration error.
 
 ```go
 scheduler.New().Timezone("America/New_York").Daily()
@@ -394,22 +439,22 @@ scheduler.New().Timezone("America/New_York").Daily()
 
 ### <a id="withcommandrunner"></a>WithCommandRunner
 
-WithCommandRunner overrides command execution (default: exec.CommandContext).
+WithCommandRunner sets the default runner when called on Scheduler.
+Call it on a job builder to override the runner for that registration.
 
 ```go
-runner := scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
-	_ = exe
-	_ = args
+schedule := scheduler.New()
+defer schedule.Stop()
+schedule.WithCommandRunner(scheduler.CommandRunnerFunc(func(_ context.Context, exe string, args []string) error {
+	fmt.Println(exe, args)
 	return nil
-})
-
-builder := scheduler.New().WithCommandRunner(runner)
-_ = builder
+}))
 ```
 
 ### <a id="withnowfunc"></a>WithNowFunc
 
-WithNowFunc overrides current time (default: time.Now). Useful for tests.
+WithNowFunc sets the default calendar clock when called on Scheduler.
+Call it on a job builder to override the calendar clock for that registration.
 
 ```go
 fixed := func() time.Time { return time.Unix(0, 0) }
@@ -477,6 +522,20 @@ fmt.Println(b.Job() != nil)
 
 Jobs returns scheduled jobs from the underlying scheduler.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+for _, entry := range schedule.Jobs() {
+	fmt.Println(entry.Name())
+	// Output: reports:generate
+}
+```
+
 ### <a id="printjobslist"></a>PrintJobsList
 
 PrintJobsList renders and prints the scheduler job table to stdout.
@@ -500,10 +559,11 @@ s.PrintJobsList()
 
 ### <a id="runinbackground"></a>RunInBackground
 
-RunInBackground runs command/exec tasks in a goroutine.
+RunInBackground is retained for source compatibility. The scheduler already
+runs tasks asynchronously and tracks them through completion for shutdown and locks.
 
 ```go
-scheduler.New().RunInBackground().Command("noop")
+scheduler.New().RunInBackground().DailyAt("03:00").Command("reports:generate")
 ```
 
 ## Filters
@@ -518,7 +578,7 @@ scheduler.New().Between("09:00", "17:00").EveryMinute()
 
 ### <a id="days"></a>Days
 
-Days limits the job to a specific set of weekdays.
+Days limits the job to a specific set of weekdays from Sunday through Saturday.
 
 ```go
 scheduler.New().Days(time.Monday, time.Wednesday, time.Friday).DailyAt("07:00")
@@ -548,6 +608,24 @@ Mondays limits the job to Mondays.
 scheduler.New().Mondays().DailyAt("09:00")
 ```
 
+### <a id="runif"></a>RunIf
+
+RunIf evaluates a condition before each invocation, including manual runs.
+Every condition must succeed. Return an error to skip the run and report the failure.
+Conditions must be safe for concurrent use if the job allows overlapping runs.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+schedule.EveryMinute().RunIf(func(ctx context.Context) (bool, error) {
+	_, err := os.Stat("reports.csv")
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}).Do(func(context.Context) error { return nil })
+```
+
 ### <a id="saturdays"></a>Saturdays
 
 Saturdays limits the job to Saturdays.
@@ -558,7 +636,7 @@ scheduler.New().Saturdays().DailyAt("09:00")
 
 ### <a id="skip"></a>Skip
 
-Skip prevents scheduling the job if the provided condition returns true.
+Skip suppresses registration if the condition returns true at registration.
 
 ```go
 enabled := false
@@ -607,7 +685,7 @@ scheduler.New().Wednesdays().DailyAt("09:00")
 
 ### <a id="weekdays"></a>Weekdays
 
-Weekdays limits the job to run only on weekdays (Mon-Fri).
+Weekdays limits task execution to Monday through Friday. The job registers on any day.
 
 ```go
 scheduler.New().Weekdays().DailyAt("09:00")
@@ -615,7 +693,7 @@ scheduler.New().Weekdays().DailyAt("09:00")
 
 ### <a id="weekends"></a>Weekends
 
-Weekends limits the job to run only on weekends (Sat-Sun).
+Weekends limits task execution to Saturday and Sunday. The job registers on any day.
 
 ```go
 scheduler.New().Weekends().DailyAt("10:00")
@@ -623,7 +701,7 @@ scheduler.New().Weekends().DailyAt("10:00")
 
 ### <a id="when"></a>When
 
-When only schedules the job if the provided condition returns true.
+When registers the job only if the condition returns true at registration.
 
 ```go
 flag := true
@@ -668,8 +746,16 @@ scheduler.New().OnSuccess(func(context.Context) {}).Daily()
 
 ### <a id="gocronscheduler"></a>GocronScheduler
 
-GocronScheduler returns the underlying gocron scheduler for advanced integration.
-Prefer the fluent scheduler API for typical use-cases.
+GocronScheduler exposes the native scheduler API for advanced integration.
+A job replaced through Update becomes a native job and loses its fluent execution policy.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+native := schedule.GocronScheduler()
+fmt.Println(native.JobsWaitingInQueue())
+// Output: 0
+```
 
 ## Intervals
 
@@ -684,6 +770,15 @@ scheduler.New().Every(10).Minutes()
 ### <a id="everyduration"></a>EveryDuration
 
 EveryDuration schedules a duration-based interval job builder.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryDuration(90 * time.Second).Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="everyfifteenminutes"></a>EveryFifteenMinutes
 
@@ -916,9 +1011,23 @@ _ = s.Stop()
 
 ## Locking
 
+### <a id="lock"></a>Lock
+
+Lock obtains a lock for the job name.
+
+```go
+client := redis.NewClient(&redis.Options{})
+locker := scheduler.NewRedisLocker(client, 10*time.Minute)
+lock, _ := locker.Lock(context.Background(), "job")
+_ = lock.Unlock(context.Background())
+```
+
 ### <a id="newcachelocker"></a>NewCacheLocker
 
 NewCacheLocker creates a CacheLocker with a cache lock client and TTL.
+The client must expose an owner-aware store or implement its acquisition
+and release operations directly. In-memory stores coordinate within one process.
+On first use, shared stores are checked with a disposable lease.
 The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -945,6 +1054,7 @@ _, _ = redisLocker.Lock(context.Background(), "job")
 ### <a id="newredislocker"></a>NewRedisLocker
 
 NewRedisLocker creates a RedisLocker with a client and TTL.
+The client must support Eval for atomic release of the owner token.
 The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -961,9 +1071,17 @@ _, _ = locker.Lock(context.Background(), "job")
 
 Admin returns a facade for scheduler inspection and control operations.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+admin := schedule.Admin()
+fmt.Println(admin.IsPausedAll())
+// Output: false
+```
+
 ### <a id="jobmetadata"></a>JobMetadata
 
-JobMetadata returns a copy of the tracked job metadata keyed by job ID.
+JobMetadata returns a detached copy of tracked metadata for registered jobs.
 
 ```go
 b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })
@@ -992,9 +1110,24 @@ for _, job := range s.JobsInfo() {
 
 ListSchedules returns a stable UI-friendly snapshot of the configured schedules.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+for _, info := range schedule.Admin().ListSchedules() {
+	fmt.Println(info.Name)
+	// Output: reports:generate
+}
+```
+
 ### <a id="name"></a>Name
 
-Name sets an explicit job name.
+Name sets the job name used in diagnostics and as the distributed lock key.
+Command and Exec default to the command or executable name.
 
 ```go
 scheduler.New().Name("cache:refresh").HourlyAt(15)
@@ -1002,22 +1135,115 @@ scheduler.New().Name("cache:refresh").HourlyAt(15)
 
 ### <a id="pauseschedule"></a>PauseSchedule
 
-PauseSchedule pauses a schedule by id.
+PauseSchedule pauses a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := schedule.Admin().PauseSchedule(job.Job().ID().String()); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="restartschedule"></a>RestartSchedule
 
-RestartSchedule resumes a schedule if needed, runs it immediately, and restores pause state.
+RestartSchedule queues one immediate run of the selected job. For Scheduler
+jobs, this run bypasses pauses and calendar filters without changing them.
+Global execution limits and job locks still apply. The request expires if
+the scheduler cannot admit it within one minute. Job events report job-level
+lock rejection, cancellation, and admission timeout. For scheduler-wide
+lock rejection, use gocron's AfterLockError listener.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+done := make(chan struct{})
+job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
+	fmt.Println("report generated")
+	// Output: report generated
+	close(done)
+	return nil
+})
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := schedule.Admin().RestartSchedule(job.Job().ID().String()); err != nil {
+	fmt.Println(err)
+	return
+}
+select {
+case <-done:
+case <-time.After(time.Second):
+	fmt.Println("manual run timed out")
+}
+```
 
 ### <a id="resumeschedule"></a>ResumeSchedule
 
-ResumeSchedule resumes a paused schedule by id.
+ResumeSchedule resumes a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+admin := schedule.Admin()
+id := job.Job().ID().String()
+if err := admin.PauseSchedule(id); err != nil {
+	fmt.Println(err)
+	return
+}
+if err := admin.ResumeSchedule(id); err != nil {
+	fmt.Println(err)
+}
+```
 
 ## Other
 
+### <a id="newjobbuilder"></a>NewJobBuilder
+
+NewJobBuilder creates a builder for a caller-owned scheduler adapter.
+
+```go
+native, err := gocron.NewScheduler()
+if err != nil {
+	fmt.Println(err)
+	return
+}
+defer native.Shutdown()
+
+job := scheduler.NewJobBuilder(native).EveryMinute().Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+native.Start()
+```
+
 ### <a id="withtaskcontextdecorator"></a>WithTaskContextDecorator
 
-WithTaskContextDecorator decorates the fresh per-run task context before a scheduled
-task executes. Returning nil preserves the original context.
+WithTaskContextDecorator sets the decorator for subsequent task invocations.
+The task keeps native cancellation and deadlines. Derive from the supplied
+context to carry existing values forward. Returning nil preserves it as is.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+type contextKey string
+const serviceKey contextKey = "service"
+schedule.WithTaskContextDecorator(func(ctx context.Context) context.Context {
+	return context.WithValue(ctx, serviceKey, "reporting")
+})
+```
 
 ## Runtime control
 
@@ -1025,9 +1251,55 @@ task executes. Returning nil preserves the original context.
 
 IsJobPaused reports whether a specific job is paused.
 
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+	return
+}
+id := job.Job().ID()
+if err := schedule.PauseJob(id); err != nil {
+	fmt.Println(err)
+	return
+}
+fmt.Println(schedule.IsJobPaused(id))
+// Output: true
+```
+
 ### <a id="ispausedall"></a>IsPausedAll
 
 IsPausedAll reports whether global pause is enabled.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+if err := schedule.PauseAll(); err != nil {
+	fmt.Println(err)
+	return
+}
+fmt.Println(schedule.IsPausedAll())
+// Output: true
+```
+
+### <a id="newcachepausestore"></a>NewCachePauseStore
+
+NewCachePauseStore creates a shared pause flag that expires after ttl.
+Use the same storage-capable cache backend, prefix, and key on every scheduler replica.
+Use a persistent PauseStore implementation for a pause that must remain until resumed.
+
+```go
+store := cache.NewMemoryStore(context.Background())
+pause, err := scheduler.NewCachePauseStore(store, "reporting", 30*time.Minute)
+if err != nil {
+	fmt.Println(err)
+	return
+}
+if err := pause.SetPaused(context.Background(), true); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="observe"></a>Observe
 
@@ -1045,7 +1317,7 @@ s.Observe(scheduler.JobObserverFunc(func(ctx context.Context, event scheduler.Jo
 
 ### <a id="pauseall"></a>PauseAll
 
-PauseAll pauses execution for all scheduled jobs without removing them.
+PauseAll pauses execution for all fluent jobs without removing them.
 This is universal across Do, Command, and Exec jobs.
 RunNow calls are skipped while pause is active.
 
@@ -1056,7 +1328,7 @@ _ = s.PauseAll()
 
 ### <a id="pausejob"></a>PauseJob
 
-PauseJob pauses execution for a specific scheduled job.
+PauseJob pauses execution for a specific fluent job.
 RunNow calls for that job are skipped while paused.
 
 ```go
@@ -1084,6 +1356,26 @@ b := s.EverySecond().Name("heartbeat").Do(func(context.Context) error { return n
 _ = s.ResumeJob(b.Job().ID())
 ```
 
+### <a id="withpausestore"></a>WithPauseStore
+
+WithPauseStore shares PauseAll and ResumeAll across replicas using store.
+Configure it before registering jobs. A nil store selects the in-process flag.
+If a shared flag cannot be read, recurring runs are skipped until it is readable.
+
+```go
+store := cache.NewMemoryStore(context.Background())
+pause, err := scheduler.NewCachePauseStore(store, "reporting", time.Hour)
+if err != nil {
+	fmt.Println(err)
+	return
+}
+schedule := scheduler.New().WithPauseStore(pause)
+defer schedule.Stop()
+if err := schedule.PauseAll(); err != nil {
+	fmt.Println(err)
+}
+```
+
 ## State management
 
 ### <a id="retainstate"></a>RetainState
@@ -1101,6 +1393,7 @@ builder.Do(func(context.Context) error { return nil })
 ### <a id="cron"></a>Cron
 
 Cron sets the cron expression for the job.
+A leading TZ or CRON_TZ directive takes precedence over Timezone.
 
 ```go
 builder := scheduler.New().Cron("15 3 * * *")
@@ -1128,3 +1421,23 @@ make docs-watch  # Regenerate docs when Go sources change
 ```
 
 Use `make help` for all targets. Edit GoDoc to change generated examples.
+
+## Upgrading
+
+Keep fluent configuration on the returned builder. To reuse a builder
+deliberately, use `RetainState`. Calendar filters now apply to each invocation,
+including schedules registered outside the permitted window.
+
+Cache lock adapters require an owner-aware backend or an in-process memory
+store. Redis clients and their credentials must support `EVAL`. For another backend, supply an
+owner-aware `gocron.Locker`. When upgrading from v2.2.0 or earlier, drain
+older workers that share the lock namespace. An old worker can delete a
+successor's lease after its own expires.
+An explicit `Name` on a `Command` or `Exec` job now selects its lock key.
+Unnamed function jobs with a job-level locker use the handler identity when
+there is no native name. Set an explicit name to keep keys stable across builds
+or to distinguish separate schedules of the same handler.
+
+Manual runs register a one-time native job and inherit global job options. If
+you set a fixed global start date, use `gocron.WithStartDateTimePast` so manual
+runs can be registered after that date passes.

@@ -145,7 +145,7 @@ func parseFuncs(root string) ([]*FuncDoc, error) {
 				continue
 			}
 
-			if !ast.IsExported(fn.Name.Name) {
+			if !ast.IsExported(fn.Name.Name) || !publicReceiver(fn) {
 				continue
 			}
 
@@ -158,23 +158,37 @@ func parseFuncs(root string) ([]*FuncDoc, error) {
 				Examples:    extractExamples(fset, fn),
 			}
 
-			if existing, ok := funcs[fd.Name]; ok {
-				existing.Examples = append(existing.Examples, fd.Examples...)
-			} else {
+			existing := funcs[fd.Name]
+			if existing == nil || len(existing.Examples) == 0 && len(fd.Examples) > 0 {
 				funcs[fd.Name] = fd
+			} else {
+				existing.Examples = append(existing.Examples, fd.Examples...)
 			}
 		}
 	}
 
 	out := make([]*FuncDoc, 0, len(funcs))
 	for _, fd := range funcs {
-		sort.Slice(fd.Examples, func(i, j int) bool {
+		sort.SliceStable(fd.Examples, func(i, j int) bool {
 			return fd.Examples[i].Line < fd.Examples[j].Line
 		})
 		out = append(out, fd)
 	}
 
 	return out, nil
+}
+
+// publicReceiver excludes implementation methods whose types cannot be named by callers.
+func publicReceiver(fn *ast.FuncDecl) bool {
+	if fn.Recv == nil {
+		return true
+	}
+	receiver := fn.Recv.List[0].Type
+	if pointer, ok := receiver.(*ast.StarExpr); ok {
+		receiver = pointer.X
+	}
+	name, ok := receiver.(*ast.Ident)
+	return ok && name.IsExported()
 }
 
 func extractGroup(group *ast.CommentGroup) string {

@@ -58,12 +58,16 @@ func run() error {
 
 	funcs := map[string]*FuncDoc{}
 
-	for filename, file := range pkg.Files {
-		if strings.Contains(filename, "_test.go") {
-			continue
+	filenames := make([]string, 0, len(pkg.Files))
+	for filename := range pkg.Files {
+		if !strings.HasSuffix(filename, "_test.go") {
+			filenames = append(filenames, filename)
 		}
+	}
+	sort.Strings(filenames)
 
-		for name, fd := range extractFuncDocs(fset, filename, file) {
+	for _, filename := range filenames {
+		for name, fd := range extractFuncDocs(fset, filename, pkg.Files[filename]) {
 			if existing, ok := funcs[name]; ok {
 				existing.Examples = append(existing.Examples, fd.Examples...)
 			} else {
@@ -73,7 +77,7 @@ func run() error {
 	}
 
 	for _, fd := range funcs {
-		sort.Slice(fd.Examples, func(i, j int) bool {
+		sort.SliceStable(fd.Examples, func(i, j int) bool {
 			return fd.Examples[i].Line < fd.Examples[j].Line
 		})
 
@@ -172,11 +176,19 @@ func extractFuncDocs(
 			continue
 		}
 
+		examples := extractBlocks(fset, filename, name, fn)
+		if len(examples) == 0 {
+			continue
+		}
+		if existing, ok := out[name]; ok {
+			existing.Examples = append(existing.Examples, examples...)
+			continue
+		}
 		out[name] = &FuncDoc{
 			Name:        name,
 			Group:       extractGroup(fn.Doc),
 			Description: extractFuncDescription(fn.Doc),
-			Examples:    extractBlocks(fset, filename, name, fn),
+			Examples:    examples,
 		}
 	}
 

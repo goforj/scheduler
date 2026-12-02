@@ -190,17 +190,23 @@ func TestRunNowWhenPausedIsSkippedUntilResumed(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = s.Stop() }()
 
-	var hits atomic.Int32
-	b := s.EverySecond().Do(func(context.Context) error { hits.Add(1); return nil })
+	events := make(chan JobEvent, 3)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	b := s.EveryMinute().Do(func(context.Context) error { return nil })
 	require.NotNil(t, b.Job())
 	id := b.Job().ID()
 
 	require.NoError(t, s.PauseJob(id))
 	require.NoError(t, b.Job().RunNow())
-	require.Equal(t, int32(0), hits.Load())
+	skipped := receive(t, events)
+	require.Equal(t, JobSkipped, skipped.Type)
+	require.Equal(t, string(JobSkipPaused), skipped.Reason)
 
 	require.NoError(t, s.ResumeJob(id))
 	require.False(t, s.IsJobPaused(id))
+	require.NoError(t, b.Job().RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+	require.Equal(t, JobSucceeded, receive(t, events).Type)
 }
 
 func TestRunNowWhenGloballyPausedIsSkippedUntilResumed(t *testing.T) {
@@ -208,16 +214,22 @@ func TestRunNowWhenGloballyPausedIsSkippedUntilResumed(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = s.Stop() }()
 
-	var hits atomic.Int32
-	b := s.EverySecond().Do(func(context.Context) error { hits.Add(1); return nil })
+	events := make(chan JobEvent, 3)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	b := s.EveryMinute().Do(func(context.Context) error { return nil })
 	require.NotNil(t, b.Job())
 
 	require.NoError(t, s.PauseAll())
 	require.NoError(t, b.Job().RunNow())
-	require.Equal(t, int32(0), hits.Load())
+	skipped := receive(t, events)
+	require.Equal(t, JobSkipped, skipped.Type)
+	require.Equal(t, string(JobSkipPaused), skipped.Reason)
 
 	require.NoError(t, s.ResumeAll())
 	require.False(t, s.IsPausedAll())
+	require.NoError(t, b.Job().RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+	require.Equal(t, JobSucceeded, receive(t, events).Type)
 }
 
 func TestJobsInfoIncludesPausedAndIsStable(t *testing.T) {

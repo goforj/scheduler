@@ -49,6 +49,9 @@ func (j *JobBuilder) getJobsList() []*jobEntry {
 	var entries []*jobEntry
 
 	for _, job := range jobs {
+		if isManualJob(job) {
+			continue
+		}
 		meta := metadata[job.ID()]
 		schedule := meta.Schedule
 		scheduleType := jobScheduleKind(meta.ScheduleType)

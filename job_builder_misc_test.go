@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,19 +55,36 @@ func TestExecCommandRunner(t *testing.T) {
 	err := os.WriteFile(script, []byte("#!/bin/sh\necho hello"), 0o755)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	err = (execCommandRunner{}).Run(ctx, script, nil)
 	require.NoError(t, err)
 }
 
-func TestLocationFallback(t *testing.T) {
-	jb := newJobBuilder(nil).Timezone("bad/zone")
-	require.Equal(t, time.Local, jb.location())
+// TestCommandExecutableLookupFailure reports resolution failures before starting a process.
+func TestCommandExecutableLookupFailure(t *testing.T) {
+	expected := errors.New("self executable unavailable")
+	task := commandTask(CommandRunnerFunc(func(context.Context, string, []string) error {
+		t.Fatal("runner was called after executable lookup failed")
+		return nil
+	}), func() (string, error) {
+		return "", expected
+	}, "reports:run", nil, true)
+	err := task(context.Background())
+	require.ErrorIs(t, err, expected)
+	require.ErrorContains(t, err, "determine executable path")
 }
 
-func TestLockError(t *testing.T) {
-	err := (&lockError{msg: "fail"}).Error()
-	require.Equal(t, "fail", err)
+// TestEmptyCommandTargetsFailRegistration verifies invalid targets never reach the command runner.
+func TestEmptyCommandTargetsFailRegistration(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	command := s.EveryMinute().Command("")
+	require.ErrorContains(t, command.Error(), "command or executable is required")
+	require.Nil(t, command.Job())
+	executable := s.EveryMinute().Exec(" \t")
+	require.ErrorContains(t, executable.Error(), "command or executable is required")
+	require.Nil(t, executable.Job())
+	require.Empty(t, s.Jobs())
 }

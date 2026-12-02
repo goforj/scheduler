@@ -6,7 +6,7 @@ import (
 )
 
 func main() {
-	// JobMetadata returns a copy of the tracked job metadata keyed by job ID.
+	// JobMetadata returns a detached copy of tracked metadata for registered jobs.
 
 	// Example: inspect scheduled jobs
 	b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })

@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 )
 
@@ -31,12 +33,32 @@ type ScheduleInfo struct {
 
 // Admin returns a facade for scheduler inspection and control operations.
 // @group Metadata
+// Example: get the schedule controls
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	admin := schedule.Admin()
+//	fmt.Println(admin.IsPausedAll())
+//	// Output: false
 func (s *Scheduler) Admin() *Admin {
 	return &Admin{s: s}
 }
 
 // ListSchedules returns a stable UI-friendly snapshot of the configured schedules.
 // @group Metadata
+// Example: list schedules for an operations view
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	for _, info := range schedule.Admin().ListSchedules() {
+//		fmt.Println(info.Name)
+//		// Output: reports:generate
+//	}
 func (a *Admin) ListSchedules() []ScheduleInfo {
 	jobInfos := a.s.JobsInfo()
 	nextRunByID := map[uuid.UUID]time.Time{}
@@ -99,65 +121,114 @@ func (a *Admin) ListSchedules() []ScheduleInfo {
 	return out
 }
 
-// PauseSchedule pauses a schedule by id.
+// PauseSchedule pauses a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 // @group Metadata
+// Example: pause one schedule
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := schedule.Admin().PauseSchedule(job.Job().ID().String()); err != nil {
+//		fmt.Println(err)
+//	}
 func (a *Admin) PauseSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
-	if err != nil {
-		return err
-	}
-	return a.s.PauseJob(jobID)
+	return a.setSchedulePause(id, true)
 }
 
-// ResumeSchedule resumes a paused schedule by id.
+// ResumeSchedule resumes a fluent schedule by ID. Native jobs return errors.ErrUnsupported.
 // @group Metadata
+// Example: resume a paused schedule
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	job := schedule.EveryMinute().Name("reports:generate").Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	admin := schedule.Admin()
+//	id := job.Job().ID().String()
+//	if err := admin.PauseSchedule(id); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := admin.ResumeSchedule(id); err != nil {
+//		fmt.Println(err)
+//	}
 func (a *Admin) ResumeSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
-	if err != nil {
-		return err
-	}
-	return a.s.ResumeJob(jobID)
+	return a.setSchedulePause(id, false)
 }
 
-// RestartSchedule resumes a schedule if needed, runs it immediately, and restores pause state.
-// @group Metadata
-func (a *Admin) RestartSchedule(id string) error {
-	jobID, err := parseScheduleID(id)
+// setSchedulePause requires a job wrapped by Scheduler before updating its pause flag.
+func (a *Admin) setSchedulePause(id string, paused bool) error {
+	job, err := a.findSchedule(id)
 	if err != nil {
 		return err
 	}
-	found := false
-	wasAllPaused := a.s.IsPausedAll()
-	wasJobPaused := a.s.IsJobPaused(jobID)
-	if wasAllPaused {
-		if err := a.s.ResumeAll(); err != nil {
-			return err
-		}
-		defer func() {
-			_ = a.s.PauseAll()
-		}()
-	} else if wasJobPaused {
-		if err := a.s.ResumeJob(jobID); err != nil {
-			return err
-		}
-		defer func() {
-			_ = a.s.PauseJob(jobID)
-		}()
-	}
-	for _, job := range a.s.Jobs() {
-		if job.ID() != jobID {
-			continue
-		}
-		found = true
-		if err := job.RunNow(); err != nil {
-			return err
-		}
-		break
-	}
-	if !found {
-		return nil
+	if !a.s.state.setRegisteredPause(job.ID(), paused) {
+		return fmt.Errorf("scheduler: pause control unavailable for job %s: %w", id, errors.ErrUnsupported)
 	}
 	return nil
+}
+
+// RestartSchedule queues one immediate run of the selected job. For Scheduler
+// jobs, this run bypasses pauses and calendar filters without changing them.
+// Global execution limits and job locks still apply. The request expires if
+// the scheduler cannot admit it within one minute. Job events report job-level
+// lock rejection, cancellation, and admission timeout. For scheduler-wide
+// lock rejection, use gocron's AfterLockError listener.
+// @group Metadata
+// Example: run a job once now
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	done := make(chan struct{})
+//	job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
+//		fmt.Println("report generated")
+//		// Output: report generated
+//		close(done)
+//		return nil
+//	})
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	if err := schedule.Admin().RestartSchedule(job.Job().ID().String()); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	select {
+//	case <-done:
+//	case <-time.After(time.Second):
+//		fmt.Println("manual run timed out")
+//	}
+func (a *Admin) RestartSchedule(id string) error {
+	job, err := a.findSchedule(id)
+	if err != nil {
+		return err
+	}
+	if run := a.s.state.registeredRun(job.ID()); run != nil {
+		return a.s.restart(job, run, manualRunAdmissionTimeout)
+	}
+	return job.RunNow()
+}
+
+// findSchedule resolves an admin operation against the current recurring jobs.
+func (a *Admin) findSchedule(id string) (gocron.Job, error) {
+	jobID, err := parseScheduleID(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range a.s.Jobs() {
+		if job.ID() == jobID {
+			return job, nil
+		}
+	}
+	return nil, gocron.ErrJobNotFound
 }
 
 // IsPausedAll reports whether all schedules are currently paused.
@@ -201,7 +272,7 @@ func formatRelativeTime(now, next time.Time) string {
 	if next.Before(now) {
 		return "now"
 	}
-	return "in " + time.Until(next).Round(time.Second).String()
+	return "in " + next.Sub(now).Round(time.Second).String()
 }
 
 func formatScheduleDisplayName(value string) string {
