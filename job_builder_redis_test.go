@@ -81,3 +81,11 @@ func TestRedisLockerReleaseError(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, lock.Unlock(context.Background()), expected)
 }
+
+// TestRedisLockerCanceledContextSkipsBackend verifies cancellation before SetNX or Eval.
+func TestRedisLockerCanceledContextSkipsBackend(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := NewRedisLocker(nil, time.Minute).Lock(ctx, "job")
+	require.ErrorIs(t, err, context.Canceled)
+}

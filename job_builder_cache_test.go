@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/goforj/cache"
+	"github.com/goforj/cache/cachecore"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,4 +113,147 @@ func TestCacheLockerRejectsBlindRelease(t *testing.T) {
 	require.ErrorIs(t, err, ErrLockOwnershipUnsupported)
 	_, err = NewCacheLocker(client, 0).Lock(context.Background(), "job")
 	require.ErrorIs(t, err, errLockTTL)
+}
+
+// TestWrappedLegacyMemoryLeaseCannotDeleteSuccessor covers the Cache wrapper's blind fallback.
+func TestWrappedLegacyMemoryLeaseCannotDeleteSuccessor(t *testing.T) {
+	ctx := context.Background()
+	store, err := cachecore.WrapStore(cache.NewMemoryStore(ctx), cachecore.BaseConfig{
+		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+	})
+	require.NoError(t, err)
+	client := cache.NewCache(store)
+	first, err := NewCacheLocker(client, 10*time.Millisecond).Lock(ctx, "job")
+	require.NoError(t, err)
+	long := NewCacheLocker(client, time.Minute)
+	var next gocron.Lock
+	require.Eventually(t, func() bool {
+		next, err = long.Lock(ctx, "job")
+		return err == nil
+	}, time.Second, time.Millisecond)
+	require.NoError(t, first.Unlock(ctx))
+	_, err = long.Lock(ctx, "job")
+	require.ErrorIs(t, err, errLockNotAcquired)
+	require.NoError(t, next.Unlock(ctx))
+}
+
+// legacySharedStore models a store whose conditional Add is valid but whose Delete is key-only.
+type legacySharedStore struct{ cachecore.Store }
+
+// Driver advertises a shared backend so the in-process memory fallback cannot apply.
+func (legacySharedStore) Driver() cachecore.Driver { return cachecore.DriverRedis }
+
+// TestCacheLockerRejectsWrappedBlindRelease verifies that matching method signatures are insufficient.
+func TestCacheLockerRejectsWrappedBlindRelease(t *testing.T) {
+	ctx := context.Background()
+	raw := legacySharedStore{cache.NewMemoryStore(ctx)}
+	wrapped, err := cachecore.WrapStore(raw, cachecore.BaseConfig{MaxValueBytes: 2048})
+	require.NoError(t, err)
+	for _, store := range []cachecore.Store{raw, wrapped} {
+		_, err := NewCacheLocker(cache.NewCache(store), time.Minute).Lock(ctx, "job")
+		require.ErrorIs(t, err, ErrLockOwnershipUnsupported)
+	}
+	_, found, err := raw.Get(ctx, "__lock:gocron:lock:job")
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
+// trackedOwnedStore supplies owner-aware operations and tracks probe use.
+type trackedOwnedStore struct {
+	memoryLeaseStore
+	acquisitions int
+	releases     int
+	failAcquire  error
+	denyAcquire  bool
+	failRelease  error
+	loseLease    bool
+}
+
+// Driver exercises the shared-store path with a deterministic backing store.
+func (s *trackedOwnedStore) Driver() cachecore.Driver { return cachecore.DriverRedis }
+
+// LockAcquire simulates a transient failure before checking real ownership.
+func (s *trackedOwnedStore) LockAcquire(ctx context.Context, key string, owner []byte, ttl time.Duration) (bool, error) {
+	s.acquisitions++
+	if s.failAcquire != nil {
+		return false, s.failAcquire
+	}
+	if s.denyAcquire {
+		return false, nil
+	}
+	return s.memoryLeaseStore.LockAcquire(ctx, key, owner, ttl)
+}
+
+// LockRelease counts ownership comparisons made by the probe and the job.
+func (s *trackedOwnedStore) LockRelease(ctx context.Context, key string, owner []byte) (bool, error) {
+	s.releases++
+	if s.failRelease != nil {
+		return false, s.failRelease
+	}
+	if s.loseLease {
+		return false, nil
+	}
+	return s.memoryLeaseStore.LockRelease(ctx, key, owner)
+}
+
+// TestCacheLockerRetriesAndReusesOwnershipProbe verifies the per-locker capability check.
+func TestCacheLockerRetriesAndReusesOwnershipProbe(t *testing.T) {
+	ctx := context.Background()
+	transient := errors.New("temporary acquisition failure")
+	store := &trackedOwnedStore{
+		memoryLeaseStore: memoryLeaseStore{Store: cache.NewMemoryStore(ctx)},
+		failAcquire:      transient,
+	}
+	locker := NewCacheLocker(cache.NewCache(store), time.Minute)
+	_, err := locker.Lock(ctx, "job")
+	require.ErrorIs(t, err, transient)
+	store.failAcquire = nil
+
+	lock, err := locker.Lock(ctx, "job")
+	require.NoError(t, err)
+	require.Equal(t, 3, store.acquisitions)
+	require.Equal(t, 2, store.releases)
+	require.NoError(t, lock.Unlock(ctx))
+
+	lock, err = locker.Lock(ctx, "job")
+	require.NoError(t, err)
+	require.Equal(t, 4, store.acquisitions)
+	require.Equal(t, 3, store.releases)
+	require.NoError(t, lock.Unlock(ctx))
+}
+
+// TestCacheLockerRejectsIncompleteOwnershipProbe verifies that jobs remain untouched on failed probes.
+func TestCacheLockerRejectsIncompleteOwnershipProbe(t *testing.T) {
+	ctx := context.Background()
+	transient := errors.New("temporary release failure")
+	cases := []struct {
+		name  string
+		store trackedOwnedStore
+		want  error
+	}{
+		{"cannot acquire probe", trackedOwnedStore{denyAcquire: true}, ErrLockOwnershipUnsupported},
+		{"cannot release probe", trackedOwnedStore{failRelease: transient}, transient},
+		{"owner token lost", trackedOwnedStore{loseLease: true}, ErrLockOwnershipUnsupported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := tc.store
+			store.memoryLeaseStore = memoryLeaseStore{Store: cache.NewMemoryStore(ctx)}
+			locker := NewCacheLocker(cache.NewCache(&store), time.Minute)
+			_, err := locker.Lock(ctx, "job")
+			require.ErrorIs(t, err, tc.want)
+			_, found, err := store.Get(ctx, "__lock:gocron:lock:job")
+			require.NoError(t, err)
+			require.False(t, found)
+		})
+	}
+}
+
+// TestCacheLockerCanceledContextSkipsBackend verifies cancellation before creating any lease.
+func TestCacheLockerCanceledContextSkipsBackend(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	client := &mockCacheLockClient{tryLockErr: errors.New("backend should not be called")}
+	_, err := NewCacheLocker(client, time.Minute).Lock(ctx, "job")
+	require.ErrorIs(t, err, context.Canceled)
 }

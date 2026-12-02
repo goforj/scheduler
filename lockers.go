@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
@@ -44,6 +45,9 @@ const redisReleaseLease = `if redis.call("get", KEYS[1]) == ARGV[1] then
 	return redis.call("del", KEYS[1])
 end
 return 0`
+
+// cacheLockKeyPrefix preserves the lease namespace used by earlier releases.
+const cacheLockKeyPrefix = "__lock:gocron:lock:"
 
 // memoryLeaseMu serializes scheduler lease operations on legacy single-process stores.
 var memoryLeaseMu sync.Mutex
@@ -88,13 +92,15 @@ func (f LockFunc) Unlock(ctx context.Context) error {
 // CacheLocker adapts a cache lock API to gocron.Locker.
 // It uses a single key per job and auto-expires after ttl.
 type CacheLocker struct {
-	client cache.LockAPI
-	ttl    time.Duration
+	client  cache.LockAPI
+	ttl     time.Duration
+	backend atomic.Pointer[cacheLeaseBackend]
 }
 
 // NewCacheLocker creates a CacheLocker with a cache lock client and TTL.
 // The client must expose an owner-aware store or implement its acquisition
-// and release operations directly. Legacy GoForj in-memory stores also work.
+// and release operations directly. In-memory stores coordinate within one process.
+// On first use, shared stores are checked with a disposable lease.
 // The ttl is a lease duration: when it expires, another worker may acquire the
 // same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 // safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -124,12 +130,15 @@ func (l *CacheLocker) Lock(ctx context.Context, key string) (gocron.Lock, error)
 	if l.ttl <= 0 {
 		return nil, errLockTTL
 	}
-	backend, err := cacheLockBackend(l.client)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	backend, err := l.leaseBackend(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// Use the same key as earlier Scheduler versions for rollout coordination.
-	key = "__lock:gocron:lock:" + key
+	key = cacheLockKeyPrefix + key
 	owner := []byte(uuid.NewString())
 	acquired, err := backend.LockAcquire(ctx, key, owner, l.ttl)
 	if err != nil {
@@ -144,8 +153,24 @@ func (l *CacheLocker) Lock(ctx context.Context, key string) (gocron.Lock, error)
 	}), nil
 }
 
-// cacheLockBackend selects an atomic backend or the serialized legacy memory implementation.
-func cacheLockBackend(client cache.LockAPI) (ownedLockStore, error) {
+// cacheLeaseBackend holds the verified store for the lifetime of the locker.
+type cacheLeaseBackend struct{ store ownedLockStore }
+
+// leaseBackend reuses successful verification and lets a later attempt retry transient failures.
+func (l *CacheLocker) leaseBackend(ctx context.Context) (ownedLockStore, error) {
+	if backend := l.backend.Load(); backend != nil {
+		return backend.store, nil
+	}
+	store, err := cacheLockBackend(ctx, l.client)
+	if err != nil {
+		return nil, err
+	}
+	l.backend.CompareAndSwap(nil, &cacheLeaseBackend{store: store})
+	return l.backend.Load().store, nil
+}
+
+// cacheLockBackend selects explicitly owned operations or verifies a wrapped cache store.
+func cacheLockBackend(ctx context.Context, client cache.LockAPI) (ownedLockStore, error) {
 	if owned, ok := client.(ownedLockStore); ok {
 		return owned, nil
 	}
@@ -154,13 +179,46 @@ func cacheLockBackend(client cache.LockAPI) (ownedLockStore, error) {
 		return nil, ErrLockOwnershipUnsupported
 	}
 	store := source.Store()
-	if owned, ok := store.(ownedLockStore); ok {
-		return owned, nil
-	}
 	if store.Driver() == cachecore.DriverMemory {
 		return memoryLeaseStore{Store: store}, nil
 	}
-	return nil, ErrLockOwnershipUnsupported
+	owned, ok := store.(ownedLockStore)
+	if !ok {
+		return nil, ErrLockOwnershipUnsupported
+	}
+	if err := verifyLeaseOwnership(ctx, owned); err != nil {
+		return nil, err
+	}
+	return owned, nil
+}
+
+// verifyLeaseOwnership checks both release results on an isolated key. Older Cache
+// wrappers expose the lease methods even when the wrapped store deletes by key.
+func verifyLeaseOwnership(ctx context.Context, store ownedLockStore) error {
+	key := cacheLockKeyPrefix + "probe:" + uuid.NewString()
+	owner := []byte(uuid.NewString())
+	acquired, err := store.LockAcquire(ctx, key, owner, time.Minute)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		return ErrLockOwnershipUnsupported
+	}
+	released, err := store.LockRelease(ctx, key, []byte(uuid.NewString()))
+	if err != nil {
+		return err
+	}
+	if released {
+		return ErrLockOwnershipUnsupported
+	}
+	released, err = store.LockRelease(ctx, key, owner)
+	if err != nil {
+		return err
+	}
+	if !released {
+		return ErrLockOwnershipUnsupported
+	}
+	return nil
 }
 
 // memoryLeaseStore coordinates legacy GoForj memory leases in this process.
@@ -228,6 +286,9 @@ func NewRedisLocker(client redisLockerClient, ttl time.Duration) *RedisLocker {
 func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error) {
 	if l.ttl <= 0 {
 		return nil, errLockTTL
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	releaser, ok := l.client.(redisLeaseReleaser)
 	if !ok {
