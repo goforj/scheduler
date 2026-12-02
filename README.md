@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-296-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-306-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -144,8 +144,15 @@ driver coordinates jobs within one process when they share a store. On first
 use, shared stores are checked with a disposable ownership probe.
 
 The lease is released when the job finishes. A replica that triggers the same
-occurrence later can start it after that release. Jobs that need to tolerate
-duplicate dispatch should be idempotent.
+occurrence later can start it after that release. Use
+[`OncePerOccurrence`](#onceperoccurrence) to keep a dispatch claim beyond task
+completion. Give each job a unique name in the shared cache namespace. Every
+replica uses that name and the same logical occurrence ID. Retain claims past
+the latest expected duplicate and use a store configured to keep them. The caller supplies
+the ID, such as the date of the report being generated. Derive the ID from
+the work itself if execution can slip into a different reporting period.
+A failed or interrupted
+task keeps its claim until expiry. A manual admin run can retry it explicitly.
 
 If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
 use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
@@ -153,9 +160,16 @@ use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlapp
 ## Execution behavior
 
 - A new fluent chain on `Scheduler` configures one job. Keep the returned builder for its registration result. Configure options such as timezone and command runner on that chain.
-- `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. A listed next run is the next trigger and may be filtered.
+- `When`, `Skip`, and `Environments` decide whether to register a job. Day and time-window filters run before each task. Use [`RunIf`](#runif) for a live condition that is checked on every run. A listed next run is the next trigger and may be filtered.
 - Jobs receive a scheduler-owned context. Derive from it in a context decorator to preserve shutdown cancellation. If shutdown cancels a before hook's context, the attempt ends with a cancellation error before the task starts. The scheduler tracks tasks through completion, including calls that still use `RunInBackground`.
 - `RestartSchedule` queues one manual invocation without clearing any pause or changing the recurring schedule. It applies native execution limits and locks. Watch job events for the result. Removing or replacing the recurring job cancels a manual run that is still queued.
+
+To pause recurring work across replicas, configure
+[`WithPauseStore`](#withpausestore). Each replica reads the same flag before running
+a task. [`NewCachePauseStore`](#newcachepausestore) retains it until the configured
+TTL or an explicit resume. Use a persistent implementation of `PauseStore` for
+a pause that must survive cache eviction and last until resumed. A backend
+read error suppresses recurring runs and appears in the skip event.
 
 ## Runnable examples
 
@@ -171,12 +185,12 @@ The test suite checks that they build.
 | **Adapters** | [Run](#run) · [Unlock](#unlock) |
 | **Calendar** | [Daily](#daily) · [DailyAt](#dailyat) · [DaysOfMonth](#daysofmonth) · [LastDayOfMonth](#lastdayofmonth) · [Monthly](#monthly) · [MonthlyOn](#monthlyon) · [Quarterly](#quarterly) · [QuarterlyOn](#quarterlyon) · [TwiceDaily](#twicedaily) · [TwiceDailyAt](#twicedailyat) · [TwiceMonthly](#twicemonthly) · [Weekly](#weekly) · [WeeklyOn](#weeklyon) · [Yearly](#yearly) · [YearlyOn](#yearlyon) |
 | **Commands** | [Command](#command) · [Exec](#exec) |
-| **Concurrency** | [WithoutOverlapping](#withoutoverlapping) · [WithoutOverlappingWithLocker](#withoutoverlappingwithlocker) |
+| **Concurrency** | [OncePerOccurrence](#onceperoccurrence) · [WithoutOverlapping](#withoutoverlapping) · [WithoutOverlappingWithLocker](#withoutoverlappingwithlocker) |
 | **Configuration** | [Timezone](#timezone) · [WithCommandRunner](#withcommandrunner) · [WithNowFunc](#withnowfunc) |
 | **Construction** | [New](#new) · [NewWithError](#newwitherror) |
 | **Diagnostics** | [CronExpr](#cronexpr) · [Error](#error) · [Job](#job) · [Jobs](#jobs) · [PrintJobsList](#printjobslist) |
 | **Execution** | [RunInBackground](#runinbackground) |
-| **Filters** | [Between](#between) · [Days](#days) · [Environments](#environments) · [Fridays](#fridays) · [Mondays](#mondays) · [Saturdays](#saturdays) · [Skip](#skip) · [Sundays](#sundays) · [Thursdays](#thursdays) · [Tuesdays](#tuesdays) · [UnlessBetween](#unlessbetween) · [Wednesdays](#wednesdays) · [Weekdays](#weekdays) · [Weekends](#weekends) · [When](#when) |
+| **Filters** | [Between](#between) · [Days](#days) · [Environments](#environments) · [Fridays](#fridays) · [Mondays](#mondays) · [RunIf](#runif) · [Saturdays](#saturdays) · [Skip](#skip) · [Sundays](#sundays) · [Thursdays](#thursdays) · [Tuesdays](#tuesdays) · [UnlessBetween](#unlessbetween) · [Wednesdays](#wednesdays) · [Weekdays](#weekdays) · [Weekends](#weekends) · [When](#when) |
 | **Hooks** | [After](#after) · [Before](#before) · [OnFailure](#onfailure) · [OnSuccess](#onsuccess) |
 | **Interop** | [GocronScheduler](#gocronscheduler) |
 | **Intervals** | [Every](#every) · [EveryDuration](#everyduration) · [EveryFifteenMinutes](#everyfifteenminutes) · [EveryFifteenSeconds](#everyfifteenseconds) · [EveryFiveMinutes](#everyfiveminutes) · [EveryFiveSeconds](#everyfiveseconds) · [EveryFourHours](#everyfourhours) · [EveryFourMinutes](#everyfourminutes) · [EveryMinute](#everyminute) · [EveryOddHour](#everyoddhour) · [EverySecond](#everysecond) · [EverySixHours](#everysixhours) · [EveryTenMinutes](#everytenminutes) · [EveryTenSeconds](#everytenseconds) · [EveryThirtyMinutes](#everythirtyminutes) · [EveryThirtySeconds](#everythirtyseconds) · [EveryThreeHours](#everythreehours) · [EveryThreeMinutes](#everythreeminutes) · [EveryTwentySeconds](#everytwentyseconds) · [EveryTwoHours](#everytwohours) · [EveryTwoMinutes](#everytwominutes) · [EveryTwoSeconds](#everytwoseconds) · [Hourly](#hourly) · [HourlyAt](#hourlyat) · [Hours](#hours) · [Minutes](#minutes) · [Seconds](#seconds) |
@@ -184,7 +198,7 @@ The test suite checks that they build.
 | **Locking** | [Lock](#lock) · [NewCacheLocker](#newcachelocker) · [NewRedisLocker](#newredislocker) |
 | **Metadata** | [Admin](#admin) · [JobMetadata](#jobmetadata) · [JobsInfo](#jobsinfo) · [ListSchedules](#listschedules) · [Name](#name) · [PauseSchedule](#pauseschedule) · [RestartSchedule](#restartschedule) · [ResumeSchedule](#resumeschedule) |
 | **Other** | [NewJobBuilder](#newjobbuilder) · [WithTaskContextDecorator](#withtaskcontextdecorator) |
-| **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) |
+| **Runtime control** | [IsJobPaused](#isjobpaused) · [IsPausedAll](#ispausedall) · [NewCachePauseStore](#newcachepausestore) · [Observe](#observe) · [PauseAll](#pauseall) · [PauseJob](#pausejob) · [ResumeAll](#resumeall) · [ResumeJob](#resumejob) · [WithPauseStore](#withpausestore) |
 | **State management** | [RetainState](#retainstate) |
 | **Triggers** | [Cron](#cron) · [Do](#do) |
 
@@ -354,6 +368,26 @@ scheduler.New().Cron("0 0 * * *").Exec("/usr/bin/env", "echo", "hello")
 ```
 
 ## Concurrency
+
+### <a id="onceperoccurrence"></a>OncePerOccurrence
+
+OncePerOccurrence keeps one claim for a named job and caller-supplied occurrence ID.
+All replicas must return the same ID for the same logical occurrence and share the store.
+Retain claims longer than the maximum duplicate arrival window. Manual admin runs bypass claims.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+store := cache.NewMemoryStore(context.Background())
+job := schedule.DailyAt("09:00").Timezone("UTC").Name("reports:daily").
+	OncePerOccurrence(store, 48*time.Hour, func(context.Context) (string, error) {
+		// Use the reporting date in UTC as the occurrence ID.
+		return time.Now().UTC().Format(time.DateOnly), nil
+	}).Do(func(context.Context) error { return nil })
+if err := job.Error(); err != nil {
+	fmt.Println(err)
+}
+```
 
 ### <a id="withoutoverlapping"></a>WithoutOverlapping
 
@@ -563,6 +597,23 @@ Mondays limits the job to Mondays.
 
 ```go
 scheduler.New().Mondays().DailyAt("09:00")
+```
+
+### <a id="runif"></a>RunIf
+
+RunIf evaluates a condition before each invocation, including manual runs.
+Every condition must succeed. Return an error to skip the run and report the failure.
+
+```go
+schedule := scheduler.New()
+defer schedule.Stop()
+schedule.EveryMinute().RunIf(func(ctx context.Context) (bool, error) {
+	_, err := os.Stat("reports.csv")
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}).Do(func(context.Context) error { return nil })
 ```
 
 ### <a id="saturdays"></a>Saturdays
@@ -1221,6 +1272,24 @@ fmt.Println(schedule.IsPausedAll())
 // Output: true
 ```
 
+### <a id="newcachepausestore"></a>NewCachePauseStore
+
+NewCachePauseStore creates a shared pause flag that expires after ttl.
+Use the same cache backend, prefix, and key on every scheduler replica.
+Use a persistent PauseStore implementation for a pause that must remain until resumed.
+
+```go
+store := cache.NewMemoryStore(context.Background())
+pause, err := scheduler.NewCachePauseStore(store, "reporting", 30*time.Minute)
+if err != nil {
+	fmt.Println(err)
+	return
+}
+if err := pause.SetPaused(context.Background(), true); err != nil {
+	fmt.Println(err)
+}
+```
+
 ### <a id="observe"></a>Observe
 
 Observe registers a lifecycle observer for all scheduled jobs.
@@ -1274,6 +1343,26 @@ ResumeJob resumes a paused job by ID.
 s := scheduler.New()
 b := s.EverySecond().Name("heartbeat").Do(func(context.Context) error { return nil })
 _ = s.ResumeJob(b.Job().ID())
+```
+
+### <a id="withpausestore"></a>WithPauseStore
+
+WithPauseStore shares PauseAll and ResumeAll across replicas using store.
+Configure it before registering jobs. A nil store selects the in-process flag.
+If a shared flag cannot be read, recurring runs are skipped until it is readable.
+
+```go
+store := cache.NewMemoryStore(context.Background())
+pause, err := scheduler.NewCachePauseStore(store, "reporting", time.Hour)
+if err != nil {
+	fmt.Println(err)
+	return
+}
+schedule := scheduler.New().WithPauseStore(pause)
+defer schedule.Stop()
+if err := schedule.PauseAll(); err != nil {
+	fmt.Println(err)
+}
 ```
 
 ## State management

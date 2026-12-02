@@ -56,6 +56,8 @@ type JobBuilder struct {
 	envs              []string
 	whenFunc          func() bool
 	runFilters        []func(time.Time) bool
+	runChecks         []func(context.Context) (bool, error)
+	occurrence        *occurrencePolicy
 	skipFunc          func() bool
 	extraTags         []string
 	targetKind        jobTargetKind
@@ -235,6 +237,10 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 
 	id := uuid.New()
 	name := j.name
+	if j.occurrence != nil && name == "" {
+		j.err = fmt.Errorf("scheduler: OncePerOccurrence requires an explicit job name")
+		return j
+	}
 	if name == "" {
 		name = j.commandTarget
 	}
@@ -249,7 +255,8 @@ func (j *JobBuilder) doWithRunner(task func(context.Context) error) *JobBuilder 
 	run := &scheduledRun{
 		id: id, name: name, targetKind: meta.TargetKind,
 		state: j.state, task: task, hooks: j.hooks,
-		filters: slices.Clone(j.runFilters), now: j.now, location: j.location(),
+		filters: slices.Clone(j.runFilters), checks: slices.Clone(j.runChecks), occurrence: j.occurrence,
+		now: j.now, location: j.location(),
 		withoutOverlap: j.withoutOverlap, locker: j.distributedLocker, options: options,
 	}
 
@@ -327,6 +334,8 @@ func (j *JobBuilder) resetState() {
 	j.distributedLocker = nil
 	j.envs = nil
 	j.runFilters = nil
+	j.runChecks = nil
+	j.occurrence = nil
 	j.timezone = ""
 	j.extraTags = nil
 	j.whenFunc = nil
@@ -573,6 +582,59 @@ func (j *JobBuilder) WithoutOverlappingWithLocker(locker gocron.Locker) *JobBuil
 	return j
 }
 
+// RunIf evaluates a condition before each invocation, including manual runs.
+// Every condition must succeed. Return an error to skip the run and report the failure.
+// @group Filters
+//
+// Example: check application readiness for every run
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	schedule.EveryMinute().RunIf(func(ctx context.Context) (bool, error) {
+//		_, err := os.Stat("reports.csv")
+//		if os.IsNotExist(err) {
+//			return false, nil
+//		}
+//		return err == nil, err
+//	}).Do(func(context.Context) error { return nil })
+func (j *JobBuilder) RunIf(check func(context.Context) (bool, error)) *JobBuilder {
+	j = j.forJob()
+	if check == nil {
+		j.err = fmt.Errorf("scheduler: RunIf requires a condition")
+		return j
+	}
+	j.runChecks = append(j.runChecks, check)
+	return j
+}
+
+// OncePerOccurrence keeps one claim for a named job and caller-supplied occurrence ID.
+// All replicas must return the same ID for the same logical occurrence and share the store.
+// Retain claims longer than the maximum duplicate arrival window. Manual admin runs bypass claims.
+// @group Concurrency
+//
+// Example: claim a daily reporting period
+//
+//	schedule := scheduler.New()
+//	defer schedule.Stop()
+//	store := cache.NewMemoryStore(context.Background())
+//	job := schedule.DailyAt("09:00").Timezone("UTC").Name("reports:daily").
+//		OncePerOccurrence(store, 48*time.Hour, func(context.Context) (string, error) {
+//			// Use the reporting date in UTC as the occurrence ID.
+//			return time.Now().UTC().Format(time.DateOnly), nil
+//		}).Do(func(context.Context) error { return nil })
+//	if err := job.Error(); err != nil {
+//		fmt.Println(err)
+//	}
+func (j *JobBuilder) OncePerOccurrence(store OccurrenceStore, ttl time.Duration, key func(context.Context) (string, error)) *JobBuilder {
+	j = j.forJob()
+	if store == nil || ttl <= 0 || key == nil {
+		j.err = fmt.Errorf("scheduler: occurrence store, positive TTL, and ID function are required")
+		return j
+	}
+	j.occurrence = &occurrencePolicy{store: store, ttl: ttl, key: key}
+	return j
+}
+
 // Environments restricts job registration to specific environment names (e.g. "production", "staging").
 // @group Filters
 //
@@ -724,8 +786,7 @@ func (j *JobBuilder) PauseAll() error {
 	if j.state == nil {
 		j.state = newRuntimeState()
 	}
-	j.state.pauseAll()
-	return nil
+	return j.state.setGlobalPause(true)
 }
 
 // ResumeAll resumes execution for all paused jobs.
@@ -739,8 +800,7 @@ func (j *JobBuilder) ResumeAll() error {
 	if j.state == nil {
 		j.state = newRuntimeState()
 	}
-	j.state.resumeAll()
-	return nil
+	return j.state.setGlobalPause(false)
 }
 
 // PauseJob pauses execution for a specific scheduled job.

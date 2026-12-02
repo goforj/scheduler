@@ -216,6 +216,29 @@ func (s *Scheduler) WithTaskContextDecorator(decorator func(context.Context) con
 	return s
 }
 
+// WithPauseStore shares PauseAll and ResumeAll across replicas using store.
+// Configure it before registering jobs. A nil store selects the in-process flag.
+// If a shared flag cannot be read, recurring runs are skipped until it is readable.
+// @group Runtime control
+//
+// Example: share a pause flag backed by Cache
+//
+//	store := cache.NewMemoryStore(context.Background())
+//	pause, err := scheduler.NewCachePauseStore(store, "reporting", time.Hour)
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	schedule := scheduler.New().WithPauseStore(pause)
+//	defer schedule.Stop()
+//	if err := schedule.PauseAll(); err != nil {
+//		fmt.Println(err)
+//	}
+func (s *Scheduler) WithPauseStore(store PauseStore) *Scheduler {
+	s.state.setPauseStore(store)
+	return s
+}
+
 // newJobBuilder creates an isolated job builder that shares runtime state.
 func (s *Scheduler) newJobBuilder() *JobBuilder {
 	return newJobBuilderWithState(s.s, s.JobBuilder.state)

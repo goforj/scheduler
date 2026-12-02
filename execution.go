@@ -19,6 +19,8 @@ type scheduledRun struct {
 	task           func(context.Context) error
 	hooks          taskHooks
 	filters        []func(time.Time) bool
+	checks         []func(context.Context) (bool, error)
+	occurrence     *occurrencePolicy
 	now            func() time.Time
 	location       *time.Location
 	withoutOverlap bool
@@ -41,9 +43,12 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		}
 		defer r.execution.Unlock()
 	}
-	if !manual && r.state.isExecutionPaused(r.id) {
-		r.skip(ctx, JobSkipPaused)
-		return nil
+	if !manual {
+		paused, err := r.state.globalPause(ctx)
+		if paused || err != nil || r.state.isJobPaused(r.id) {
+			r.skipWithError(ctx, JobSkipPaused, err)
+			return nil
+		}
 	}
 	if !manual && len(r.filters) > 0 {
 		now := r.now().In(r.location)
@@ -64,6 +69,25 @@ func (r *scheduledRun) execute(ctx context.Context, manual bool) error {
 		}
 		if decorated != nil {
 			ctx = decorated
+		}
+	}
+
+	for _, check := range r.checks {
+		allowed, err := check(ctx)
+		if !allowed || err != nil {
+			r.skipWithError(ctx, JobSkipCondition, err)
+			return nil
+		}
+	}
+	if !manual && r.occurrence != nil {
+		if err := nativeCtx.Err(); err != nil {
+			r.skipWithError(ctx, JobSkipCanceled, err)
+			return nil
+		}
+		claimed, err := r.occurrence.claim(ctx, r.name)
+		if !claimed || err != nil {
+			r.skipWithError(ctx, JobSkipOccurrence, err)
+			return nil
 		}
 	}
 

@@ -33,6 +33,10 @@ const (
 	JobSkipLock JobSkipReason = "lock"
 	// JobSkipAdmission reports a manual run that the scheduler did not admit in time.
 	JobSkipAdmission JobSkipReason = "admission_timeout"
+	// JobSkipCondition reports a run rejected by a runtime condition.
+	JobSkipCondition JobSkipReason = "condition"
+	// JobSkipOccurrence reports a duplicate occurrence or a failed occurrence claim.
+	JobSkipOccurrence JobSkipReason = "occurrence"
 )
 
 type JobEvent struct {
@@ -60,6 +64,7 @@ type runtimeState struct {
 	lifecycle  context.Context
 	stop       context.CancelFunc
 	pausedAll  bool
+	pauseStore PauseStore
 	pausedJobs map[uuid.UUID]bool
 	metadata   map[uuid.UUID]JobMetadata
 	observers  []JobObserver
@@ -78,22 +83,42 @@ func newRuntimeState() *runtimeState {
 	}
 }
 
-func (s *runtimeState) pauseAll() {
+// setPauseStore installs the optional shared flag backend.
+func (s *runtimeState) setPauseStore(store PauseStore) {
 	s.mu.Lock()
-	s.pausedAll = true
+	s.pauseStore = store
 	s.mu.Unlock()
 }
 
-func (s *runtimeState) resumeAll() {
+// setGlobalPause writes to the shared flag or updates local state.
+func (s *runtimeState) setGlobalPause(paused bool) error {
 	s.mu.Lock()
-	s.pausedAll = false
+	store := s.pauseStore
+	if store == nil {
+		s.pausedAll = paused
+	}
 	s.mu.Unlock()
+	if store != nil {
+		return store.SetPaused(s.lifecycle, paused)
+	}
+	return nil
 }
 
-func (s *runtimeState) isPausedAll() bool {
+// globalPause reads local state or the configured shared flag.
+func (s *runtimeState) globalPause(ctx context.Context) (bool, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.pausedAll
+	store, paused := s.pauseStore, s.pausedAll
+	s.mu.RUnlock()
+	if store != nil {
+		return store.Paused(ctx)
+	}
+	return paused, nil
+}
+
+// isPausedAll reports unavailable shared pause state as paused.
+func (s *runtimeState) isPausedAll() bool {
+	paused, err := s.globalPause(s.lifecycle)
+	return paused || err != nil
 }
 
 func (s *runtimeState) pauseJob(id uuid.UUID) {
@@ -114,12 +139,6 @@ func (s *runtimeState) isJobPaused(id uuid.UUID) bool {
 	return s.pausedJobs[id]
 }
 
-func (s *runtimeState) isExecutionPaused(id uuid.UUID) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.pausedAll || s.pausedJobs[id]
-}
-
 // setMetadata publishes diagnostics only if native interop has kept the original run.
 func (s *runtimeState) setMetadata(run *scheduledRun, meta JobMetadata) {
 	s.mu.Lock()
@@ -131,11 +150,12 @@ func (s *runtimeState) setMetadata(run *scheduledRun, meta JobMetadata) {
 }
 
 func (s *runtimeState) metadataCopy() map[uuid.UUID]JobMetadata {
+	paused := s.isPausedAll()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[uuid.UUID]JobMetadata, len(s.metadata))
 	for id, meta := range s.metadata {
-		meta.Paused = s.pausedAll || s.pausedJobs[id]
+		meta.Paused = paused || s.pausedJobs[id]
 		meta.Tags = slices.Clone(meta.Tags)
 		out[id] = meta
 	}
