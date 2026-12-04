@@ -11,5 +11,5 @@ func main() {
 	// Example: validate a malformed schedule
 	builder := scheduler.New().DailyAt("bad")
 	fmt.Println(builder.Error())
-	// Output: invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
+	// invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
 }

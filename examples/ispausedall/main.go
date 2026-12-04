@@ -16,5 +16,5 @@ func main() {
 		return
 	}
 	fmt.Println(schedule.IsPausedAll())
-	// Output: true
+	// true
 }

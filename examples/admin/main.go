@@ -13,5 +13,5 @@ func main() {
 	defer schedule.Stop()
 	admin := schedule.Admin()
 	fmt.Println(admin.IsPausedAll())
-	// Output: false
+	// false
 }

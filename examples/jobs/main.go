@@ -19,6 +19,6 @@ func main() {
 	}
 	for _, entry := range schedule.Jobs() {
 		fmt.Println(entry.Name())
-		// Output: reports:generate
+		// reports:generate
 	}
 }

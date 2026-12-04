@@ -106,7 +106,7 @@ func (s *Scheduler) Shutdown() error {
 //	}
 //	for _, entry := range schedule.Jobs() {
 //		fmt.Println(entry.Name())
-//		// Output: reports:generate
+//		// reports:generate
 //	}
 func (s *Scheduler) Jobs() []gocron.Job {
 	jobs := s.s.Jobs()
@@ -152,7 +152,7 @@ func (s *Scheduler) Cron(expr string) *JobBuilder {
 //	defer schedule.Stop()
 //	native := schedule.GocronScheduler()
 //	fmt.Println(native.JobsWaitingInQueue())
-//	// Output: 0
+//	// 0
 func (s *Scheduler) GocronScheduler() gocron.Scheduler {
 	return schedulerInterop{Scheduler: s.s, builder: s.JobBuilder}
 }

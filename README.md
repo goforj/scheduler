@@ -64,7 +64,7 @@ func main() {
 	schedule := scheduler.New()
 	job := schedule.EverySecond().Do(func(context.Context) error {
 		fmt.Println("heartbeat")
-		// Output: heartbeat
+		// heartbeat
 		return nil
 	})
 	if err := job.Error(); err != nil {
@@ -495,7 +495,7 @@ CronExpr returns the cron expression string configured for this job.
 ```go
 builder := scheduler.New().Cron("0 9 * * *")
 fmt.Println(builder.CronExpr())
-// Output: 0 9 * * *
+// 0 9 * * *
 ```
 
 ### <a id="error"></a>Error
@@ -505,7 +505,7 @@ Error returns the error if any occurred during job scheduling.
 ```go
 builder := scheduler.New().DailyAt("bad")
 fmt.Println(builder.Error())
-// Output: invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
+// invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
 ```
 
 ### <a id="job"></a>Job
@@ -515,7 +515,7 @@ Job returns the last scheduled gocron.Job instance, if available.
 ```go
 b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })
 fmt.Println(b.Job() != nil)
-// Output: true
+// true
 ```
 
 ### <a id="jobs"></a>Jobs
@@ -532,7 +532,7 @@ if err := job.Error(); err != nil {
 }
 for _, entry := range schedule.Jobs() {
 	fmt.Println(entry.Name())
-	// Output: reports:generate
+	// reports:generate
 }
 ```
 
@@ -545,7 +545,6 @@ s := scheduler.New()
 defer s.Stop()
 s.EverySecond().Name("heartbeat").Do(func(context.Context) error { return nil })
 s.PrintJobsList()
-// Output:
 // +------------------------------------------------------------------------------------------+
 // | Scheduler Jobs › (1)
 // +-----------+----------+----------+-----------------------+--------------------+-----------+
@@ -754,7 +753,7 @@ schedule := scheduler.New()
 defer schedule.Stop()
 native := schedule.GocronScheduler()
 fmt.Println(native.JobsWaitingInQueue())
-// Output: 0
+// 0
 ```
 
 ## Intervals
@@ -1076,7 +1075,7 @@ schedule := scheduler.New()
 defer schedule.Stop()
 admin := schedule.Admin()
 fmt.Println(admin.IsPausedAll())
-// Output: false
+// false
 ```
 
 ### <a id="jobmetadata"></a>JobMetadata
@@ -1120,7 +1119,7 @@ if err := job.Error(); err != nil {
 }
 for _, info := range schedule.Admin().ListSchedules() {
 	fmt.Println(info.Name)
-	// Output: reports:generate
+	// reports:generate
 }
 ```
 
@@ -1165,7 +1164,7 @@ defer schedule.Stop()
 done := make(chan struct{})
 job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
 	fmt.Println("report generated")
-	// Output: report generated
+	// report generated
 	close(done)
 	return nil
 })
@@ -1265,7 +1264,7 @@ if err := schedule.PauseJob(id); err != nil {
 	return
 }
 fmt.Println(schedule.IsJobPaused(id))
-// Output: true
+// true
 ```
 
 ### <a id="ispausedall"></a>IsPausedAll
@@ -1280,7 +1279,7 @@ if err := schedule.PauseAll(); err != nil {
 	return
 }
 fmt.Println(schedule.IsPausedAll())
-// Output: true
+// true
 ```
 
 ### <a id="newcachepausestore"></a>NewCachePauseStore
@@ -1398,7 +1397,7 @@ A leading TZ or CRON_TZ directive takes precedence over Timezone.
 ```go
 builder := scheduler.New().Cron("15 3 * * *")
 fmt.Println(builder.CronExpr())
-// Output: 15 3 * * *
+// 15 3 * * *
 ```
 
 ### <a id="do"></a>Do

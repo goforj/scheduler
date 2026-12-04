@@ -21,7 +21,7 @@ func main() {
 	done := make(chan struct{})
 	job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
 		fmt.Println("report generated")
-		// Output: report generated
+		// report generated
 		close(done)
 		return nil
 	})

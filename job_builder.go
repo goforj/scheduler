@@ -379,7 +379,7 @@ func (j *JobBuilder) WithoutOverlapping() *JobBuilder {
 //
 //	builder := scheduler.New().DailyAt("bad")
 //	fmt.Println(builder.Error())
-//	// Output: invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
+//	// invalid DailyAt time format: invalid time format (expected HH:MM): "bad"
 func (j *JobBuilder) Error() error {
 	return j.err
 }
@@ -392,7 +392,7 @@ func (j *JobBuilder) Error() error {
 //
 //	builder := scheduler.New().Cron("15 3 * * *")
 //	fmt.Println(builder.CronExpr())
-//	// Output: 15 3 * * *
+//	// 15 3 * * *
 func (j *JobBuilder) Cron(expr string) *JobBuilder {
 	j = j.forJob()
 	j.cronExpr = expr
@@ -556,7 +556,7 @@ func (j *JobBuilder) DaysOfMonth(days []int, hm string) *JobBuilder {
 //
 //	builder := scheduler.New().Cron("0 9 * * *")
 //	fmt.Println(builder.CronExpr())
-//	// Output: 0 9 * * *
+//	// 0 9 * * *
 func (j *JobBuilder) CronExpr() string {
 	return j.cronExpr
 }
@@ -568,7 +568,7 @@ func (j *JobBuilder) CronExpr() string {
 //
 //	b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })
 //	fmt.Println(b.Job() != nil)
-//	// Output: true
+//	// true
 func (j *JobBuilder) Job() gocron.Job {
 	return j.lastJob
 }
@@ -871,7 +871,7 @@ func (j *JobBuilder) ResumeJob(id uuid.UUID) error {
 //		return
 //	}
 //	fmt.Println(schedule.IsPausedAll())
-//	// Output: true
+//	// true
 func (j *JobBuilder) IsPausedAll() bool {
 	if j.state == nil {
 		return false
@@ -896,7 +896,7 @@ func (j *JobBuilder) IsPausedAll() bool {
 //		return
 //	}
 //	fmt.Println(schedule.IsJobPaused(id))
-//	// Output: true
+//	// true
 func (j *JobBuilder) IsJobPaused(id uuid.UUID) bool {
 	if j.state == nil {
 		return false

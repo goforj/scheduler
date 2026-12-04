@@ -23,5 +23,5 @@ func main() {
 		return
 	}
 	fmt.Println(schedule.IsJobPaused(id))
-	// Output: true
+	// true
 }

@@ -12,5 +12,5 @@ func main() {
 	// Example: capture the last job handle
 	b := scheduler.New().EverySecond().Do(func(context.Context) error { return nil })
 	fmt.Println(b.Job() != nil)
-	// Output: true
+	// true
 }

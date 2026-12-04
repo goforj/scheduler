@@ -11,5 +11,5 @@ func main() {
 	// Example: inspect the stored cron expression
 	builder := scheduler.New().Cron("0 9 * * *")
 	fmt.Println(builder.CronExpr())
-	// Output: 0 9 * * *
+	// 0 9 * * *
 }

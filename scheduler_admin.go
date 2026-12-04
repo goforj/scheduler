@@ -39,7 +39,7 @@ type ScheduleInfo struct {
 //	defer schedule.Stop()
 //	admin := schedule.Admin()
 //	fmt.Println(admin.IsPausedAll())
-//	// Output: false
+//	// false
 func (s *Scheduler) Admin() *Admin {
 	return &Admin{s: s}
 }
@@ -57,7 +57,7 @@ func (s *Scheduler) Admin() *Admin {
 //	}
 //	for _, info := range schedule.Admin().ListSchedules() {
 //		fmt.Println(info.Name)
-//		// Output: reports:generate
+//		// reports:generate
 //	}
 func (a *Admin) ListSchedules() []ScheduleInfo {
 	jobInfos := a.s.JobsInfo()
@@ -189,7 +189,7 @@ func (a *Admin) setSchedulePause(id string, paused bool) error {
 //	done := make(chan struct{})
 //	job := schedule.EveryDuration(time.Hour).Name("reports:generate").Do(func(context.Context) error {
 //		fmt.Println("report generated")
-//		// Output: report generated
+//		// report generated
 //		close(done)
 //		return nil
 //	})

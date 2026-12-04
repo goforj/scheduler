@@ -119,7 +119,6 @@ func (j *JobBuilder) getJobsList() []*jobEntry {
 //	defer s.Stop()
 //	s.EverySecond().Name("heartbeat").Do(func(context.Context) error { return nil })
 //	s.PrintJobsList()
-//	// Output:
 //	// +------------------------------------------------------------------------------------------+
 //	// | Scheduler Jobs › (1)
 //	// +-----------+----------+----------+-----------------------+--------------------+-----------+

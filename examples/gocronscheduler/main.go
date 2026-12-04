@@ -14,5 +14,5 @@ func main() {
 	defer schedule.Stop()
 	native := schedule.GocronScheduler()
 	fmt.Println(native.JobsWaitingInQueue())
-	// Output: 0
+	// 0
 }

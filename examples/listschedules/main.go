@@ -19,6 +19,6 @@ func main() {
 	}
 	for _, info := range schedule.Admin().ListSchedules() {
 		fmt.Println(info.Name)
-		// Output: reports:generate
+		// reports:generate
 	}
 }
