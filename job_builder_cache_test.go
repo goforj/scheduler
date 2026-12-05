@@ -19,31 +19,27 @@ type mockCacheLockClient struct {
 	unlockCalls   int
 }
 
-func (m *mockCacheLockClient) TryLock(key string, ttl time.Duration) (bool, error) {
+func (m *mockCacheLockClient) TryLock(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	return m.tryLockResult, m.tryLockErr
 }
 
-func (m *mockCacheLockClient) WithContext(context.Context) cache.LockAPI {
-	return m
-}
-
-func (m *mockCacheLockClient) Lock(key string, ttl, timeout time.Duration) (bool, error) {
+func (m *mockCacheLockClient) Lock(_ context.Context, key string, ttl, timeout time.Duration) (bool, error) {
 	return m.tryLockResult, m.tryLockErr
 }
 
-func (m *mockCacheLockClient) Unlock(key string) error {
+func (m *mockCacheLockClient) Unlock(_ context.Context, key string) error {
 	m.unlockCalls++
 	return m.unlockErr
 }
 
 // LockAcquire exposes a backend lease acquisition for tests.
-func (m *mockCacheLockClient) LockAcquire(_ context.Context, key string, _ []byte, ttl time.Duration) (bool, error) {
-	return m.TryLock(key, ttl)
+func (m *mockCacheLockClient) LockAcquire(ctx context.Context, key string, _ []byte, ttl time.Duration) (bool, error) {
+	return m.TryLock(ctx, key, ttl)
 }
 
 // LockRelease exposes a backend lease release for tests.
-func (m *mockCacheLockClient) LockRelease(_ context.Context, key string, _ []byte) (bool, error) {
-	err := m.Unlock(key)
+func (m *mockCacheLockClient) LockRelease(ctx context.Context, key string, _ []byte) (bool, error) {
+	err := m.Unlock(ctx, key)
 	return err == nil, err
 }
 

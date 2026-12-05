@@ -1,13 +1,13 @@
 module github.com/goforj/scheduler/v2
 
-go 1.25.0
+go 1.27.0
 
 require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/go-co-op/gocron/v2 v2.23.2
-	github.com/goforj/cache v0.4.0
-	github.com/goforj/cache/cachecore v0.4.3
-	github.com/goforj/cache/driver/rediscache v0.4.3
+	github.com/goforj/cache v0.6.0
+	github.com/goforj/cache/cachecore v0.6.0
+	github.com/goforj/cache/driver/rediscache v0.6.0
 	github.com/google/uuid v1.6.0
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/redis/go-redis/v9 v9.22.0
