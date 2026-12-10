@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/go-co-op/gocron/v2"
-	"github.com/goforj/scheduler/v2"
+	"goforj.dev/scheduler/v2"
 )
 
 func main() {

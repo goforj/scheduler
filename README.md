@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-    <a href="https://pkg.go.dev/github.com/goforj/scheduler/v2"><img src="https://pkg.go.dev/badge/github.com/goforj/scheduler/v2.svg" alt="Go Reference"></a>
+    <a href="https://pkg.go.dev/goforj.dev/scheduler/v2"><img src="https://pkg.go.dev/badge/goforj.dev/scheduler/v2.svg" alt="Go Reference"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
     <a href="https://github.com/goforj/scheduler/actions"><img src="https://github.com/goforj/scheduler/actions/workflows/test.yml/badge.svg" alt="Go Test"></a>
     <a href="https://golang.org"><img src="https://img.shields.io/badge/go-1.27+-blue?logo=go" alt="Go version"></a>
@@ -38,7 +38,7 @@
 Requires Go 1.27 or newer.
 
 ```sh
-go get github.com/goforj/scheduler/v2
+go get goforj.dev/scheduler/v2
 ```
 
 Run a job every second and press Ctrl+C to stop the scheduler.
@@ -53,7 +53,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/goforj/scheduler/v2"
+	"goforj.dev/scheduler/v2"
 )
 
 // main prints a heartbeat until interrupted.

@@ -1,4 +1,4 @@
-module github.com/goforj/scheduler/v2
+module goforj.dev/scheduler/v2
 
 go 1.27.0
 

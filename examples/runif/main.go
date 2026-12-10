@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"github.com/goforj/scheduler/v2"
+	"goforj.dev/scheduler/v2"
 	"os"
 )
 

@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"github.com/goforj/scheduler/v2"
 	"github.com/redis/go-redis/v9"
+	"goforj.dev/scheduler/v2"
 	"time"
 )
 

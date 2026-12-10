@@ -1,6 +1,6 @@
 package main
 
-import "github.com/goforj/scheduler/v2"
+import "goforj.dev/scheduler/v2"
 
 func main() {
 	// Between limits the job to run between the provided HH:MM times (inclusive).

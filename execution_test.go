@@ -882,10 +882,10 @@ func TestUnnamedJobLocksUseHandlerIdentity(t *testing.T) {
 	}
 	key, otherKey := receive(t, keys), receive(t, keys)
 	require.NotEqual(t, key, otherKey)
-	require.Contains(t, []string{key, otherKey}, "github.com/goforj/scheduler/v2.sampleHandler")
+	require.Contains(t, []string{key, otherKey}, "goforj.dev/scheduler/v2.sampleHandler")
 
 	require.NoError(t, s.Admin().RestartSchedule(first.Job().ID().String()))
-	require.Equal(t, "github.com/goforj/scheduler/v2.sampleHandler", receive(t, keys))
+	require.Equal(t, "goforj.dev/scheduler/v2.sampleHandler", receive(t, keys))
 }
 
 // TestUnnamedJobPreservesConfiguredNativeLockName verifies gocron names take precedence.

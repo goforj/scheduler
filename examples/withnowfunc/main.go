@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/goforj/scheduler/v2"
+	"goforj.dev/scheduler/v2"
 	"time"
 )
 
