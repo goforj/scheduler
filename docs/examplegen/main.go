@@ -421,7 +421,7 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 			imports["path/filepath"] = true
 		}
 		if strings.Contains(ex.Code, "godump.") {
-			imports["github.com/goforj/godump"] = true
+			imports["goforj.dev/godump"] = true
 		}
 		if strings.Contains(ex.Code, "rand.") {
 			imports["crypto/rand"] = true
