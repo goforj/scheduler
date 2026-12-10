@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
-	"github.com/goforj/cache"
+	"goforj.dev/cache"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )

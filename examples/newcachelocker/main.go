@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"github.com/goforj/cache"
-	"github.com/goforj/cache/driver/rediscache"
+	"goforj.dev/cache"
+	"goforj.dev/cache/driver/rediscache"
 	"goforj.dev/scheduler/v2"
 	"time"
 )

@@ -400,10 +400,10 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 			imports["context"] = true
 		}
 		if strings.Contains(ex.Code, "cache.") {
-			imports["github.com/goforj/cache"] = true
+			imports["goforj.dev/cache"] = true
 		}
 		if strings.Contains(ex.Code, "rediscache.") {
-			imports["github.com/goforj/cache/driver/rediscache"] = true
+			imports["goforj.dev/cache/driver/rediscache"] = true
 		}
 		if strings.Contains(ex.Code, "redis.") {
 			imports["github.com/redis/go-redis/v9"] = true
