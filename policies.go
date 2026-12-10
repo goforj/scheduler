@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/goforj/cache/cachecore"
+	"goforj.dev/cache/cachecore"
 )
 
 // OccurrenceStore atomically creates a claim when the key is absent.

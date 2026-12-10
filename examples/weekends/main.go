@@ -1,6 +1,6 @@
 package main
 
-import "github.com/goforj/scheduler/v2"
+import "goforj.dev/scheduler/v2"
 
 func main() {
 	// Weekends limits task execution to Saturday and Sunday. The job registers on any day.

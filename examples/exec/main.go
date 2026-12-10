@@ -1,6 +1,6 @@
 package main
 
-import "github.com/goforj/scheduler/v2"
+import "goforj.dev/scheduler/v2"
 
 func main() {
 	// Exec runs an external executable with variadic args.

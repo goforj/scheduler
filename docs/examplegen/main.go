@@ -400,10 +400,10 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 			imports["context"] = true
 		}
 		if strings.Contains(ex.Code, "cache.") {
-			imports["github.com/goforj/cache"] = true
+			imports["goforj.dev/cache"] = true
 		}
 		if strings.Contains(ex.Code, "rediscache.") {
-			imports["github.com/goforj/cache/driver/rediscache"] = true
+			imports["goforj.dev/cache/driver/rediscache"] = true
 		}
 		if strings.Contains(ex.Code, "redis.") {
 			imports["github.com/redis/go-redis/v9"] = true
@@ -415,7 +415,7 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 			imports["github.com/go-co-op/gocron/v2"] = true
 		}
 		if strings.Contains(ex.Code, "scheduler") {
-			imports["github.com/goforj/scheduler/v2"] = true
+			imports["goforj.dev/scheduler/v2"] = true
 		}
 		if strings.Contains(ex.Code, "filepath.") {
 			imports["path/filepath"] = true

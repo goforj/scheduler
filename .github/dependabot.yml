@@ -20,7 +20,7 @@ updates:
     directory: "/"
     # Preserve Go 1.25 support until a deliberate minimum-toolchain migration.
     ignore:
-      - dependency-name: "github.com/goforj/cache"
+      - dependency-name: "goforj.dev/cache"
         versions: [">=0.4.1"] # Requires Go 1.27.
       - dependency-name: "github.com/redis/go-redis/v9"
         versions: [">=9.23.0"] # Requires Go 1.26.

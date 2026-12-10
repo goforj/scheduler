@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/goforj/cache"
-	"github.com/goforj/scheduler/v2"
+	"goforj.dev/cache"
+	"goforj.dev/scheduler/v2"
 	"time"
 )
 
