@@ -3,7 +3,7 @@ module goforj.dev/scheduler/v2
 go 1.27.0
 
 require (
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/google/uuid v1.6.0
 	github.com/jonboulle/clockwork v0.5.0
