@@ -481,7 +481,8 @@ NewWithError creates and starts a scheduler facade and returns setup errors.
 ```go
 s, err := scheduler.NewWithError()
 if err != nil {
-	panic(err)
+	fmt.Fprintln(os.Stderr, err)
+	return
 }
 defer s.Stop()
 ```
