@@ -41,7 +41,7 @@ func New(options ...gocron.SchedulerOption) *Scheduler {
 //
 //	s, err := scheduler.NewWithError()
 //	if err != nil {
-//		panic(err)
+//		return err
 //	}
 //	defer s.Stop()
 func NewWithError(options ...gocron.SchedulerOption) (*Scheduler, error) {
