@@ -26,9 +26,10 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
+          cache-dependency-path: "**/go.sum"
 
       - name: Check module files
-        run: go mod tidy -diff
+        run: make tidy-check
 
       - name: Vet
         run: make vet
@@ -42,9 +43,13 @@ jobs:
           git diff --exit-code -- README.md examples
 
       - name: Measure library coverage
-        run: go test -coverprofile=coverage.txt
+        run: |
+          go test -coverprofile=coverage.txt .
+          go -C integration test -coverpkg=goforj.dev/scheduler/v2 -coverprofile=coverage.txt ./...
 
       - name: Upload results to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.txt,integration/coverage.txt
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -63,7 +63,20 @@ jobs:
               module_count=$((module_count + 1))
               (
                 cd -- "$module_dir"
-                GOWORK=off go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 mod -json -type library -test -output "$GITHUB_WORKSPACE/sbom/go-${module_count}.cdx.json"
+                artifact="$GITHUB_WORKSPACE/sbom/go-${module_count}.cdx.json"
+                GOWORK=off go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 mod -json -type library -test -output "$artifact"
+                # CycloneDX uses the replacement directory for the component and its graph references.
+                parent=$(GOWORK=off go list -m -f '{{if .Replace}}{{if eq .Replace.Path ".."}}{{.Path}}{{end}}{{end}}' all)
+                if [ -n "$parent" ]; then
+                  test "$parent" = "$(cd .. && GOWORK=off go list -m)"
+                  jq --arg parent "$parent" '
+                    (.components[] | select(.name == "..").name) = $parent |
+                    walk(if type == "string" and startswith("pkg:golang/..?")
+                         then "pkg:golang/" + $parent + ltrimstr("pkg:golang/..")
+                         else . end)
+                  ' "$artifact" > "$artifact.next"
+                  mv "$artifact.next" "$artifact"
+                fi
               )
             fi
           done < <(find . -name go.mod -type f -not -path './.git/*' -not -path './node_modules/*' -not -path './vendor/*' -print0)

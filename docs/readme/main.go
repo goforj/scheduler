@@ -439,7 +439,21 @@ func replaceAPISection(readme, api string) (string, error) {
 	return out.String(), nil
 }
 
+// countTests includes the nested modules skipped by a root go test ./... invocation.
 func countTests(root string) (int, error) {
+	var total int
+	for _, module := range []string{".", "examples", "integration"} {
+		count, err := countModuleTests(filepath.Join(root, module))
+		if err != nil {
+			return 0, fmt.Errorf("count tests in %s: %w", module, err)
+		}
+		total += count
+	}
+	return total, nil
+}
+
+// countModuleTests counts executed tests and subtests in one Go module.
+func countModuleTests(root string) (int, error) {
 	cmd := exec.Command("go", "test", "./...", "-run", "Test", "-count=1", "-json")
 	cmd.Dir = root
 
