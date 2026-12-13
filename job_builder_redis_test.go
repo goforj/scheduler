@@ -141,3 +141,11 @@ func TestRedisCommandShape(t *testing.T) {
 		require.False(t, supportsCommand[acquire, redisAcquireResult](reflect.ValueOf(fn)))
 	}
 }
+
+// legacyLocker uses the original client to test rolling deployments with both Redis libraries.
+func legacyLocker(t *testing.T, addr string) *RedisLocker {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	t.Cleanup(func() { _ = client.Close() })
+	return NewRedisLocker(client, time.Second)
+}

@@ -33,3 +33,26 @@ func TestRedigoLease(t *testing.T) {
 	_, err = locker.Lock(ctx, "job")
 	require.Error(t, err)
 }
+
+// TestMixedClientsContend verifies that neither client releases a successor's lease.
+func TestMixedClientsContend(t *testing.T) {
+	srv := miniredis.RunT(t)
+	pool := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) { return redis.DialContext(ctx, "tcp", srv.Addr()) }}
+	defer pool.Close()
+	native := NewRedisLocker(pool, time.Second)
+	legacy := legacyLocker(t, srv.Addr())
+	ctx := t.Context()
+	for _, pair := range [][2]*RedisLocker{{native, legacy}, {legacy, native}} {
+		first, err := pair[0].Lock(ctx, "shared")
+		require.NoError(t, err)
+		_, err = pair[1].Lock(ctx, "shared")
+		require.ErrorIs(t, err, errLockNotAcquired)
+		srv.FastForward(time.Second)
+		second, err := pair[1].Lock(ctx, "shared")
+		require.NoError(t, err)
+		require.NoError(t, first.Unlock(ctx))
+		_, err = pair[0].Lock(ctx, "shared")
+		require.ErrorIs(t, err, errLockNotAcquired)
+		require.NoError(t, second.Unlock(ctx))
+	}
+}
