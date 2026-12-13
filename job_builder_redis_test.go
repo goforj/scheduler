@@ -8,24 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSchedulerDependencyBoundary prevents unused Redis clients from inflating every scheduler build.
+// TestSchedulerDependencyBoundary keeps Redis dependencies out of the root module, including its tests.
 func TestSchedulerDependencyBoundary(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Path}}", "all").CombinedOutput()
 	require.NoError(t, err, string(out))
 	for _, name := range strings.Fields(string(out)) {
-		if name == "github.com/gomodule/redigo/redis" || strings.HasPrefix(name, "github.com/redis/go-redis/") || name == "goforj.dev/cache/driver/rediscache" {
+		if strings.HasPrefix(name, "github.com/alicebob/miniredis/") || name == "github.com/gomodule/redigo" || strings.HasPrefix(name, "github.com/redis/go-redis/") || name == "goforj.dev/cache/driver/rediscache" {
 			t.Fatalf("scheduler imports optional driver dependency %s", name)
-		}
-	}
-}
-
-// TestSchedulerRedisDependencies includes test helpers and generated examples in the client migration.
-func TestSchedulerRedisDependencies(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "-test", "./...").CombinedOutput()
-	require.NoError(t, err, string(out))
-	for _, name := range strings.Fields(string(out)) {
-		if strings.HasPrefix(name, "github.com/redis/go-redis/") || strings.HasPrefix(name, "github.com/go-redis/redis/") {
-			t.Fatalf("scheduler still imports %s", name)
 		}
 	}
 }

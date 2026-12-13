@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-330-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-329-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -115,6 +115,8 @@ schedule.PrintJobsList()
 ```
 
 The [runnable heartbeat example](./examples/printjobslist/main.go) shows one row.
+From the repository root, run `go -C examples run ./printjobslist`.
+Run `make test` to test Scheduler, build the examples, and check the Redis locker.
 The next run time depends on when you start it.
 
 ```text

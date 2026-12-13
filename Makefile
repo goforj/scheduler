@@ -4,16 +4,24 @@ HELP_FUN = %help; while (<>) { /^([A-Za-z0-9_-]+)\s*:.*\#\#(?:@([A-Za-z0-9_-]+))
 help: ##@other Show this help.
 	@perl -e '$(HELP_FUN)' $(MAKEFILE_LIST)
 
+MODULES := . examples integration
+
+.PHONY: test test-race vet tidy-check generate
+
 ##@tests
 test: ##@tests Run the test suite.
-	go test ./...
+	@set -e; for module in $(MODULES); do go -C "$$module" test ./...; done
 
 test-race: ##@tests Run the race-enabled test suite.
-	go test -race ./...
+	@set -e; for module in $(MODULES); do go -C "$$module" test -race ./...; done
 
 ##@analysis
+tidy-check: ##@analysis Check every module for dependency drift.
+	@set -e; for module in $(MODULES); do go -C "$$module" mod tidy -diff; done
+	@if grep -En 'github.com/(redis/go-redis|go-redis/redis)(/| )' $(addsuffix /go.mod,$(MODULES)); then echo "Unexpected go-redis dependency"; exit 1; fi
+
 vet: ##@analysis Run Go vet.
-	go vet ./...
+	@set -e; for module in $(MODULES); do go -C "$$module" vet ./...; done
 
 ##@documentation
 generate: ##@documentation Regenerate documentation examples and README content.

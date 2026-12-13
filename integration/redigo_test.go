@@ -1,4 +1,4 @@
-package scheduler
+package integration_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gomodule/redigo/redis"
 	"github.com/stretchr/testify/require"
+	"goforj.dev/scheduler/v2"
 )
 
 // TestRedigoLease checks pool reuse, legacy keys and ownership across expiry.
@@ -16,7 +17,7 @@ func TestRedigoLease(t *testing.T) {
 	pool := &redis.Pool{MaxActive: 1, MaxIdle: 1, DialContext: func(ctx context.Context) (redis.Conn, error) { return redis.DialContext(ctx, "tcp", srv.Addr()) }}
 	defer pool.Close()
 	ctx := t.Context()
-	locker := NewRedisLocker(pool, time.Second)
+	locker := scheduler.NewRedisLocker(pool, time.Second)
 	first, err := locker.Lock(ctx, "job")
 	require.NoError(t, err)
 	token, err := srv.Get("gocron:lock:job")
@@ -25,9 +26,9 @@ func TestRedigoLease(t *testing.T) {
 	require.Equal(t, time.Second, srv.TTL("gocron:lock:job"))
 	peer := &redis.Pool{DialContext: pool.DialContext}
 	defer peer.Close()
-	other := NewRedisLocker(peer, time.Second)
+	other := scheduler.NewRedisLocker(peer, time.Second)
 	_, err = other.Lock(ctx, "job")
-	require.ErrorIs(t, err, errLockNotAcquired)
+	require.EqualError(t, err, "could not acquire lock")
 	srv.FastForward(time.Second)
 	second, err := other.Lock(ctx, "job")
 	require.NoError(t, err)
@@ -51,9 +52,9 @@ func TestRedisLockerErrors(t *testing.T) {
 	}}
 	defer pool.Close()
 	ctx := t.Context()
-	_, err := NewRedisLocker(pool, 0).Lock(ctx, "job")
-	require.ErrorIs(t, err, errLockTTL)
-	locker := NewRedisLocker(pool, time.Minute)
+	_, err := scheduler.NewRedisLocker(pool, 0).Lock(ctx, "job")
+	require.ErrorContains(t, err, "lock TTL must be positive")
+	locker := scheduler.NewRedisLocker(pool, time.Minute)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	_, err = locker.Lock(canceled, "job")
@@ -85,8 +86,8 @@ func (c *unsupportedConn) Close() error { c.closed = true; return nil }
 func TestRejectedConnections(t *testing.T) {
 	c := &unsupportedConn{}
 	for _, pool := range []unsupportedPool{{}, {conn: c}} {
-		_, err := NewRedisLocker(pool, time.Second).Lock(t.Context(), "job")
-		require.ErrorIs(t, err, ErrLockOwnershipUnsupported)
+		_, err := scheduler.NewRedisLocker(pool, time.Second).Lock(t.Context(), "job")
+		require.ErrorIs(t, err, scheduler.ErrLockOwnershipUnsupported)
 	}
 	require.True(t, c.closed)
 }
@@ -99,7 +100,7 @@ func TestRedisLeasePrecision(t *testing.T) {
 	}}
 	defer pool.Close()
 	for _, ttl := range []time.Duration{1, time.Millisecond, time.Millisecond + 1, 1900 * time.Microsecond} {
-		lock, err := NewRedisLocker(pool, ttl).Lock(t.Context(), "precision")
+		lock, err := scheduler.NewRedisLocker(pool, ttl).Lock(t.Context(), "precision")
 		require.NoError(t, err)
 		got := srv.TTL("gocron:lock:precision")
 		require.GreaterOrEqual(t, got, ttl)

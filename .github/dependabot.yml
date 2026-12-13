@@ -17,7 +17,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories: ["/", "/examples", "/integration"]
     # Preserve Go 1.25 support until a deliberate minimum-toolchain migration.
     ignore:
       - dependency-name: "goforj.dev/cache"
