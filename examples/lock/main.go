@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"github.com/redis/go-redis/v9"
+	"github.com/gomodule/redigo/redis"
 	"goforj.dev/scheduler/v2"
 	"time"
 )
@@ -11,8 +11,14 @@ func main() {
 	// Lock obtains a lock for the job name.
 
 	// Example: acquire a lock
-	client := redis.NewClient(&redis.Options{})
+	client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+	}}
+	defer client.Close()
 	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-	lock, _ := locker.Lock(context.Background(), "job")
+	lock, err := locker.Lock(context.Background(), "job")
+	if err != nil {
+		return
+	}
 	_ = lock.Unlock(context.Background())
 }

@@ -412,7 +412,7 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 			imports["goforj.dev/cache/driver/rediscache"] = true
 		}
 		if strings.Contains(ex.Code, "redis.") {
-			imports["github.com/redis/go-redis/v9"] = true
+			imports["github.com/gomodule/redigo/redis"] = true
 		}
 		if strings.Contains(ex.Code, "time.") {
 			imports["time"] = true

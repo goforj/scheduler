@@ -41,14 +41,15 @@ func supportsCommand[Args, Result any](method reflect.Value) bool {
 // RedisLocker is a simple gocron Locker backed by redis NX locks.
 // It uses a single key per job and auto-expires after ttl.
 type RedisLocker struct {
-	setNX, eval reflect.Value
-	ttl         time.Duration
+	setNX, eval, getContext reflect.Value
+	ttl                     time.Duration
 }
 
-// NewRedisLocker keeps existing go-redis clients on the original gocron:lock: key prefix.
+// NewRedisLocker accepts a caller-owned Redigo pool or an existing go-redis client.
+// Both clients coordinate on the original gocron:lock: key prefix.
 // For new jobs, use NewCacheLocker with the Redis cache driver.
 // Cache locks use a different key prefix. Switch all workers for a job together.
-// The client must support Eval for atomic release of the owner token.
+// Redis must allow EVAL for atomic release of the owner token.
 // The ttl is a lease duration: when it expires, another worker may acquire the
 // same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 // safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
@@ -56,7 +57,10 @@ type RedisLocker struct {
 //
 // Example: create a redis-backed locker
 //
-//	client := redis.NewClient(&redis.Options{}) // replace with your client
+//	client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+//	}}
+//	defer client.Close()
 //	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
 //	_, _ = locker.Lock(context.Background(), "job")
 func NewRedisLocker(client any, ttl time.Duration) *RedisLocker {
@@ -64,6 +68,14 @@ func NewRedisLocker(client any, ttl time.Duration) *RedisLocker {
 	v := reflect.ValueOf(client)
 	if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
 		return locker
+	}
+	// Bind the pool method without importing a Redis client or TLS into every scheduler.
+	if get := v.MethodByName("GetContext"); get.IsValid() {
+		t := get.Type()
+		if t.NumIn() == 1 && t.In(0) == reflect.TypeFor[context.Context]() && t.NumOut() == 2 && t.Out(0).Implements(reflect.TypeFor[interface{ Close() error }]()) && t.Out(1) == reflect.TypeFor[error]() {
+			locker.getContext = get
+			return locker
+		}
 	}
 	// go-redis returns concrete command pointers. Bind both methods before acquiring
 	// any lease so an unsupported client can never leave a lock behind.
@@ -80,9 +92,15 @@ func NewRedisLocker(client any, ttl time.Duration) *RedisLocker {
 //
 // Example: acquire a lock
 //
-//	client := redis.NewClient(&redis.Options{})
+//	client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+//	}}
+//	defer client.Close()
 //	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-//	lock, _ := locker.Lock(context.Background(), "job")
+//	lock, err := locker.Lock(context.Background(), "job")
+//	if err != nil {
+//		return
+//	}
 //	_ = lock.Unlock(context.Background())
 func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error) {
 	if l.ttl <= 0 {
@@ -90,6 +108,9 @@ func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if l.getContext.IsValid() {
+		return l.lockPool(ctx, "gocron:lock:"+key, uuid.NewString())
 	}
 	if !l.setNX.IsValid() {
 		return nil, ErrLockOwnershipUnsupported
@@ -107,5 +128,43 @@ func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error)
 	return LockFunc(func(ctx context.Context) error {
 		cmd := l.eval.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(redisReleaseLease), reflect.ValueOf([]string{key}), reflect.ValueOf(owner)})[0]
 		return cmd.Interface().(redisReleaseResult).Err()
+	}), nil
+}
+
+// poolCommand releases the borrowed connection even if its context support is missing.
+func (l *RedisLocker) poolCommand(ctx context.Context, name string, args ...any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := l.getContext.Call([]reflect.Value{reflect.ValueOf(ctx)})
+	if !result[1].IsNil() {
+		return nil, result[1].Interface().(error)
+	}
+	conn, ok := result[0].Interface().(interface{ Close() error })
+	if !ok {
+		return nil, ErrLockOwnershipUnsupported
+	}
+	defer conn.Close()
+	cmd, ok := conn.(interface {
+		DoContext(context.Context, string, ...any) (any, error)
+	})
+	if !ok {
+		return nil, ErrLockOwnershipUnsupported
+	}
+	return cmd.DoContext(ctx, name, args...)
+}
+
+// lockPool uses the legacy key and token format so deployments can roll between clients.
+func (l *RedisLocker) lockPool(ctx context.Context, key, owner string) (gocron.Lock, error) {
+	reply, err := l.poolCommand(ctx, "SET", key, owner, "NX", "PX", max(1, l.ttl.Milliseconds()))
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil {
+		return nil, errLockNotAcquired
+	}
+	return LockFunc(func(ctx context.Context) error {
+		_, err := l.poolCommand(ctx, "EVAL", redisReleaseLease, 1, key, owner)
+		return err
 	}), nil
 }
