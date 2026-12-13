@@ -8,7 +8,9 @@ import (
 )
 
 func main() {
-	// NewRedisLocker creates a RedisLocker with a client and TTL.
+	// NewRedisLocker keeps existing go-redis clients on the original gocron:lock: key prefix.
+	// For new jobs, use NewCacheLocker with the Redis cache driver.
+	// Cache locks use a different key prefix. Switch all workers for a job together.
 	// The client must support Eval for atomic release of the owner token.
 	// The ttl is a lease duration: when it expires, another worker may acquire the
 	// same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a

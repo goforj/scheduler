@@ -11,23 +11,10 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
 	"goforj.dev/cache"
 	"goforj.dev/cache/cachecore"
-	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 )
-
-// redisLockerClient is the original constructor contract. Real Redis clients
-// also implement redisLeaseReleaser, which the locker requires at acquisition.
-type redisLockerClient interface {
-	SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd
-	Del(ctx context.Context, keys ...string) *redis.IntCmd
-}
-
-// redisLeaseReleaser compares the stored token and removes it atomically.
-type redisLeaseReleaser interface {
-	Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd
-}
 
 // ownedLockStore is implemented by cache stores with atomic lease ownership.
 type ownedLockStore interface {
@@ -41,12 +28,6 @@ var (
 	ErrLockOwnershipUnsupported = errors.New("scheduler: backend does not support owner-aware lock release")
 	errLockTTL                  = errors.New("scheduler: lock TTL must be positive")
 )
-
-// redisReleaseLease deletes only the lease that supplied the token.
-const redisReleaseLease = `if redis.call("get", KEYS[1]) == ARGV[1] then
-	return redis.call("del", KEYS[1])
-end
-return 0`
 
 // cacheLockKeyPrefix preserves the lease namespace used by earlier releases.
 const cacheLockKeyPrefix = "__lock:gocron:lock:"
@@ -263,61 +244,4 @@ func withHandlerLockName(locker gocron.Locker, wrapper, handler func(context.Con
 		}
 		return locker.Lock(ctx, name)
 	})
-}
-
-// RedisLocker is a simple gocron Locker backed by redis NX locks.
-// It uses a single key per job and auto-expires after ttl.
-type RedisLocker struct {
-	client redisLockerClient
-	ttl    time.Duration
-}
-
-// NewRedisLocker creates a RedisLocker with a client and TTL.
-// The client must support Eval for atomic release of the owner token.
-// The ttl is a lease duration: when it expires, another worker may acquire the
-// same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
-// safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
-// @group Locking
-//
-// Example: create a redis-backed locker
-//
-//	client := redis.NewClient(&redis.Options{}) // replace with your client
-//	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-//	_, _ = locker.Lock(context.Background(), "job")
-func NewRedisLocker(client redisLockerClient, ttl time.Duration) *RedisLocker {
-	return &RedisLocker{client: client, ttl: ttl}
-}
-
-// Lock obtains a lock for the job name.
-// @group Locking
-//
-// Example: acquire a lock
-//
-//	client := redis.NewClient(&redis.Options{})
-//	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-//	lock, _ := locker.Lock(context.Background(), "job")
-//	_ = lock.Unlock(context.Background())
-func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error) {
-	if l.ttl <= 0 {
-		return nil, errLockTTL
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	releaser, ok := l.client.(redisLeaseReleaser)
-	if !ok {
-		return nil, ErrLockOwnershipUnsupported
-	}
-	key = "gocron:lock:" + key
-	owner := uuid.NewString()
-	locked, err := l.client.SetNX(ctx, key, owner, l.ttl).Result()
-	if err != nil {
-		return nil, err
-	}
-	if !locked {
-		return nil, errLockNotAcquired
-	}
-	return LockFunc(func(ctx context.Context) error {
-		return releaser.Eval(ctx, redisReleaseLease, []string{key}, owner).Err()
-	}), nil
 }
