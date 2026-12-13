@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"goforj.dev/cache"
-	"goforj.dev/cache/driver/rediscache"
 	"goforj.dev/scheduler/v2"
 	"time"
 )
@@ -21,12 +20,4 @@ func main() {
 	client := cache.NewCache(cache.NewMemoryStore(context.Background()))
 	locker := scheduler.NewCacheLocker(client, 10*time.Minute)
 	_, _ = locker.Lock(context.Background(), "job")
-
-	// Example: use the Redis cache driver
-	redisStore := rediscache.New(rediscache.Config{
-		Addr: "127.0.0.1:6379",
-	})
-	redisClient := cache.NewCache(redisStore)
-	redisLocker := scheduler.NewCacheLocker(redisClient, 10*time.Minute)
-	_, _ = redisLocker.Lock(context.Background(), "job")
 }

@@ -11,7 +11,7 @@ func main() {
 	// Lock obtains a lock for the job name.
 
 	// Example: acquire a lock
-	client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+	client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
 		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
 	}}
 	defer client.Close()

@@ -19,11 +19,17 @@ func TestRedigoLease(t *testing.T) {
 	locker := NewRedisLocker(pool, time.Second)
 	first, err := locker.Lock(ctx, "job")
 	require.NoError(t, err)
-	require.True(t, srv.Exists("gocron:lock:job"))
-	_, err = locker.Lock(ctx, "job")
+	token, err := srv.Get("gocron:lock:job")
+	require.NoError(t, err)
+	require.NotEmpty(t, token)
+	require.Equal(t, time.Second, srv.TTL("gocron:lock:job"))
+	peer := &redis.Pool{DialContext: pool.DialContext}
+	defer peer.Close()
+	other := NewRedisLocker(peer, time.Second)
+	_, err = other.Lock(ctx, "job")
 	require.ErrorIs(t, err, errLockNotAcquired)
 	srv.FastForward(time.Second)
-	second, err := locker.Lock(ctx, "job")
+	second, err := other.Lock(ctx, "job")
 	require.NoError(t, err)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -37,30 +43,29 @@ func TestRedigoLease(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestMixedClientsContend verifies that neither client releases a successor's lease.
-func TestMixedClientsContend(t *testing.T) {
+// TestRedisLockerErrors checks validation and transport errors before and after acquisition.
+func TestRedisLockerErrors(t *testing.T) {
 	srv := miniredis.RunT(t)
-	pool := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) { return redis.DialContext(ctx, "tcp", srv.Addr()) }}
+	pool := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+		return redis.DialContext(ctx, "tcp", srv.Addr())
+	}}
 	defer pool.Close()
-	native := NewRedisLocker(pool, time.Second)
-	legacy := legacyLocker(t, srv.Addr())
 	ctx := t.Context()
-	for _, pair := range [][2]*RedisLocker{{native, legacy}, {legacy, native}} {
-		first, err := pair[0].Lock(ctx, "shared")
-		require.NoError(t, err)
-		_, err = pair[1].Lock(ctx, "shared")
-		require.ErrorIs(t, err, errLockNotAcquired)
-		srv.FastForward(time.Second)
-		second, err := pair[1].Lock(ctx, "shared")
-		require.NoError(t, err)
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
-		require.ErrorIs(t, first.Unlock(canceled), context.Canceled)
-		require.NoError(t, first.Unlock(ctx))
-		_, err = pair[0].Lock(ctx, "shared")
-		require.ErrorIs(t, err, errLockNotAcquired)
-		require.NoError(t, second.Unlock(ctx))
-	}
+	_, err := NewRedisLocker(pool, 0).Lock(ctx, "job")
+	require.ErrorIs(t, err, errLockTTL)
+	locker := NewRedisLocker(pool, time.Minute)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = locker.Lock(canceled, "job")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, srv.TotalConnectionCount())
+	lock, err := locker.Lock(ctx, "job")
+	require.NoError(t, err)
+	srv.SetError("ERR command rejected")
+	require.ErrorContains(t, lock.Unlock(ctx), "command rejected")
+	_, err = locker.Lock(ctx, "other")
+	require.ErrorContains(t, err, "command rejected")
+	require.True(t, srv.Exists("gocron:lock:job"))
 }
 
 type unsupportedPool struct{ conn redis.Conn }

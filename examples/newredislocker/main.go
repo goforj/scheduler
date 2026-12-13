@@ -8,8 +8,7 @@ import (
 )
 
 func main() {
-	// NewRedisLocker accepts a caller-owned Redigo pool or an existing go-redis client.
-	// Both clients coordinate on the original gocron:lock: key prefix.
+	// NewRedisLocker uses a caller-owned Redigo pool and the gocron:lock: key prefix.
 	// For new jobs, use NewCacheLocker with the Redis cache driver.
 	// Cache locks use a different key prefix. Switch all workers for a job together.
 	// Redis must allow EVAL for atomic release of the owner token.
@@ -17,11 +16,11 @@ func main() {
 	// same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 	// safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
 
-	// Example: create a redis-backed locker
-	client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+	// Example: create a Redis-backed locker
+	client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
 		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
 	}}
 	defer client.Close()
 	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-	_, _ = locker.Lock(context.Background(), "job")
+	_ = locker
 }

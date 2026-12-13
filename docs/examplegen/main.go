@@ -408,9 +408,6 @@ func writeMain(base string, fd *FuncDoc, importPath string) error {
 		if strings.Contains(ex.Code, "cache.") {
 			imports["goforj.dev/cache"] = true
 		}
-		if strings.Contains(ex.Code, "rediscache.") {
-			imports["goforj.dev/cache/driver/rediscache"] = true
-		}
 		if strings.Contains(ex.Code, "redis.") {
 			imports["github.com/gomodule/redigo/redis"] = true
 		}

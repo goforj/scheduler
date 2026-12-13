@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-336-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-328-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -158,8 +158,9 @@ the work itself if execution can slip into a different reporting period.
 A failed or interrupted
 task keeps its claim until expiry. A manual admin run can retry it explicitly.
 
-If you already manage a Redis client, [`NewRedisLocker`](#newredislocker) can
-use it directly. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
+Pass a Redigo `*redis.Pool` to [`NewRedisLocker`](#newredislocker) and close it after the scheduler stops.
+If you used go-redis, replace the client with a Redigo pool connected to the same Redis database.
+The lock keys and ownership tokens keep their existing format. You can also supply your own [`gocron.Locker`](#withoutoverlappingwithlocker).
 
 ## Execution behavior
 
@@ -1015,7 +1016,7 @@ _ = s.Stop()
 Lock obtains a lock for the job name.
 
 ```go
-client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
 	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
 }}
 defer client.Close()
@@ -1037,29 +1038,15 @@ The ttl is a lease duration: when it expires, another worker may acquire the
 same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
 
-_Example: use an in-memory cache driver_
-
 ```go
 client := cache.NewCache(cache.NewMemoryStore(context.Background()))
 locker := scheduler.NewCacheLocker(client, 10*time.Minute)
 _, _ = locker.Lock(context.Background(), "job")
 ```
 
-_Example: use the Redis cache driver_
-
-```go
-redisStore := rediscache.New(rediscache.Config{
-	Addr: "127.0.0.1:6379",
-})
-redisClient := cache.NewCache(redisStore)
-redisLocker := scheduler.NewCacheLocker(redisClient, 10*time.Minute)
-_, _ = redisLocker.Lock(context.Background(), "job")
-```
-
 ### <a id="newredislocker"></a>NewRedisLocker
 
-NewRedisLocker accepts a caller-owned Redigo pool or an existing go-redis client.
-Both clients coordinate on the original gocron:lock: key prefix.
+NewRedisLocker uses a caller-owned Redigo pool and the gocron:lock: key prefix.
 For new jobs, use NewCacheLocker with the Redis cache driver.
 Cache locks use a different key prefix. Switch all workers for a job together.
 Redis must allow EVAL for atomic release of the owner token.
@@ -1068,12 +1055,12 @@ same lock key. For long-running jobs, choose ttl >= worst-case runtime plus a
 safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock strategy.
 
 ```go
-client := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
 	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
 }}
 defer client.Close()
 locker := scheduler.NewRedisLocker(client, 10*time.Minute)
-_, _ = locker.Lock(context.Background(), "job")
+_ = locker
 ```
 
 ## Metadata

@@ -22,8 +22,6 @@ updates:
     ignore:
       - dependency-name: "goforj.dev/cache"
         versions: [">=0.4.1"] # Requires Go 1.27.
-      - dependency-name: "github.com/redis/go-redis/v9"
-        versions: [">=9.23.0"] # Requires Go 1.26.
       - dependency-name: "golang.org/x/sys"
         versions: [">=0.48.0"] # Requires Go 1.26.
     schedule:
