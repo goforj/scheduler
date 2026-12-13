@@ -18,3 +18,14 @@ func TestSchedulerDependencyBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestSchedulerRedisDependencies includes test helpers and generated examples in the client migration.
+func TestSchedulerRedisDependencies(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "-test", "./...").CombinedOutput()
+	require.NoError(t, err, string(out))
+	for _, name := range strings.Fields(string(out)) {
+		if strings.HasPrefix(name, "github.com/redis/go-redis/") || strings.HasPrefix(name, "github.com/go-redis/redis/") {
+			t.Fatalf("scheduler still imports %s", name)
+		}
+	}
+}

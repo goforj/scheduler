@@ -34,7 +34,11 @@ type RedisLocker struct {
 // Example: create a Redis-backed locker
 //
 //	client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
-//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379",
+//			redis.DialConnectTimeout(3*time.Second),
+//			redis.DialReadTimeout(3*time.Second),
+//			redis.DialWriteTimeout(3*time.Second),
+//		)
 //	}}
 //	defer client.Close()
 //	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
@@ -54,7 +58,11 @@ func NewRedisLocker[C io.Closer](pool interface {
 // Example: acquire a lock
 //
 //	client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
-//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+//		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379",
+//			redis.DialConnectTimeout(3*time.Second),
+//			redis.DialReadTimeout(3*time.Second),
+//			redis.DialWriteTimeout(3*time.Second),
+//		)
 //	}}
 //	defer client.Close()
 //	locker := scheduler.NewRedisLocker(client, 10*time.Minute)
@@ -72,7 +80,9 @@ func (l *RedisLocker) Lock(ctx context.Context, key string) (gocron.Lock, error)
 	}
 	key = "gocron:lock:" + key
 	owner := uuid.NewString()
-	reply, err := l.poolCommand(ctx, "SET", key, owner, "NX", "PX", max(1, l.ttl.Milliseconds()))
+	// Round up to Redis precision without overflowing the largest duration.
+	ttlMillis := 1 + (l.ttl - 1).Milliseconds()
+	reply, err := l.poolCommand(ctx, "SET", key, owner, "NX", "PX", ttlMillis)
 	if err != nil {
 		return nil, err
 	}

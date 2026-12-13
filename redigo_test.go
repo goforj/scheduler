@@ -90,3 +90,20 @@ func TestRejectedConnections(t *testing.T) {
 	}
 	require.True(t, c.closed)
 }
+
+// TestRedisLeasePrecision ensures millisecond encoding never shortens the requested lease.
+func TestRedisLeasePrecision(t *testing.T) {
+	srv := miniredis.RunT(t)
+	pool := &redis.Pool{DialContext: func(ctx context.Context) (redis.Conn, error) {
+		return redis.DialContext(ctx, "tcp", srv.Addr())
+	}}
+	defer pool.Close()
+	for _, ttl := range []time.Duration{1, time.Millisecond, time.Millisecond + 1, 1900 * time.Microsecond} {
+		lock, err := NewRedisLocker(pool, ttl).Lock(t.Context(), "precision")
+		require.NoError(t, err)
+		got := srv.TTL("gocron:lock:precision")
+		require.GreaterOrEqual(t, got, ttl)
+		require.Less(t, got-ttl, time.Millisecond)
+		require.NoError(t, lock.Unlock(t.Context()))
+	}
+}

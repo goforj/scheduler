@@ -18,7 +18,11 @@ func main() {
 
 	// Example: create a Redis-backed locker
 	client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
-		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+		return redis.DialContext(ctx, "tcp", "127.0.0.1:6379",
+			redis.DialConnectTimeout(3*time.Second),
+			redis.DialReadTimeout(3*time.Second),
+			redis.DialWriteTimeout(3*time.Second),
+		)
 	}}
 	defer client.Close()
 	locker := scheduler.NewRedisLocker(client, 10*time.Minute)

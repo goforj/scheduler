@@ -17,7 +17,7 @@
 <!-- goforj:release-badges:end -->
     <a href="https://codecov.io/gh/goforj/scheduler" ><img src="https://codecov.io/github/goforj/scheduler/graph/badge.svg?token=9KT46ZORP3"/></a>
 <!-- test-count:embed:start -->
-    <img src="https://img.shields.io/badge/tests-328-brightgreen" alt="Tests">
+    <img src="https://img.shields.io/badge/tests-330-brightgreen" alt="Tests">
 <!-- test-count:embed:end -->
 
 </p>
@@ -1017,7 +1017,11 @@ Lock obtains a lock for the job name.
 
 ```go
 client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
-	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379",
+		redis.DialConnectTimeout(3*time.Second),
+		redis.DialReadTimeout(3*time.Second),
+		redis.DialWriteTimeout(3*time.Second),
+	)
 }}
 defer client.Close()
 locker := scheduler.NewRedisLocker(client, 10*time.Minute)
@@ -1056,7 +1060,11 @@ safety buffer. If your runtime can exceed ttl, prefer a renewing/heartbeat lock 
 
 ```go
 client := &redis.Pool{MaxIdle: 2, DialContext: func(ctx context.Context) (redis.Conn, error) {
-	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379")
+	return redis.DialContext(ctx, "tcp", "127.0.0.1:6379",
+		redis.DialConnectTimeout(3*time.Second),
+		redis.DialReadTimeout(3*time.Second),
+		redis.DialWriteTimeout(3*time.Second),
+	)
 }}
 defer client.Close()
 locker := scheduler.NewRedisLocker(client, 10*time.Minute)
