@@ -4,6 +4,8 @@ HELP_FUN = %help; while (<>) { /^([A-Za-z0-9_-]+)\s*:.*\#\#(?:@([A-Za-z0-9_-]+))
 help: ##@other Show this help.
 	@perl -e '$(HELP_FUN)' $(MAKEFILE_LIST)
 
+# A parent workspace may include only Scheduler. Check each module against its own go.mod.
+export GOWORK ?= off
 MODULES := . examples integration
 
 .PHONY: test test-race vet tidy-check generate
