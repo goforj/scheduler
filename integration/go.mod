@@ -3,7 +3,7 @@ module goforj.dev/scheduler/v2/integration
 go 1.27.0
 
 require (
-	github.com/alicebob/miniredis/v2 v2.40.0
+	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/gomodule/redigo v1.9.3
 	github.com/stretchr/testify v1.12.1
 	goforj.dev/scheduler/v2 v2.5.0
