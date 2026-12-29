@@ -955,3 +955,43 @@ func TestCancellationDuringStartObservationSkipsBeforeHook(t *testing.T) {
 	require.ErrorIs(t, event.Error, context.Canceled)
 	require.Empty(t, called)
 }
+
+// TestReusedBuilderRunnerReset checks that only retained jobs share a runner override.
+func TestReusedBuilderRunnerReset(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	calls := make(chan string, 3)
+	runner := func(label string) CommandRunnerFunc {
+		return func(context.Context, string, []string) error { calls <- label; return nil }
+	}
+	s.WithCommandRunner(runner("default"))
+	builder := s.EveryMinute().WithCommandRunner(runner("override")).RetainState()
+	for _, want := range []string{"override", "override", "default"} {
+		builder.EveryMinute().Exec("report")
+		require.NoError(t, builder.Error())
+		require.NoError(t, builder.Job().RunNow())
+		require.Equal(t, want, receive(t, calls))
+	}
+}
+
+// TestReusedBuilderClockReset checks weekday filtering after a job-specific clock.
+func TestReusedBuilderClockReset(t *testing.T) {
+	s := New()
+	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	events := make(chan JobEvent, 4)
+	s.Observe(JobObserverFunc(func(_ context.Context, event JobEvent) { events <- event }))
+	sunday := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	s.WithNowFunc(func() time.Time { return sunday })
+	task := func(context.Context) error { return nil }
+	builder := s.Daily().WithNowFunc(func() time.Time { return sunday.Add(24 * time.Hour) })
+	builder.Timezone("UTC").Weekdays().Do(task)
+	require.NoError(t, builder.Error())
+	first := builder.Job()
+	builder.Daily().Timezone("UTC").Weekdays().Do(task)
+	require.NoError(t, builder.Error())
+	require.NoError(t, first.RunNow())
+	require.Equal(t, JobStarted, receive(t, events).Type)
+	require.Equal(t, JobSucceeded, receive(t, events).Type)
+	require.NoError(t, builder.Job().RunNow())
+	require.Equal(t, string(JobSkipCalendar), receive(t, events).Reason)
+}
