@@ -338,6 +338,7 @@ func (j *JobBuilder) jobOptions(tags []string, name string) []gocron.JobOption {
 
 // resetState clears options that belong to one registration.
 func (j *JobBuilder) resetState() {
+	j.commandRunner, j.now = j.state.jobDefaults()
 	j.duration = nil
 	j.cronExpr = ""
 	j.withoutOverlap = false

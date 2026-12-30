@@ -21,7 +21,9 @@ func TestWithNowFuncAndName(t *testing.T) {
 	jb := newJobBuilder(s).WithNowFunc(func() time.Time { return fixed }).Name("custom")
 	jb.EveryMinute().Do(func(context.Context) error { return nil })
 
-	require.Equal(t, fixed, jb.now())
+	run := jb.state.registeredRun(jb.Job().ID())
+	require.NotNil(t, run)
+	require.Equal(t, fixed, run.now())
 	require.Equal(t, "custom", jb.Job().Name())
 }
 
