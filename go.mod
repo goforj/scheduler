@@ -9,7 +9,7 @@ require (
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/stretchr/testify v1.12.1
 	goforj.dev/cache v0.7.0
-	goforj.dev/cache/cachecore v0.7.0
+	goforj.dev/cache/cachecore v0.10.2
 )
 
 require (

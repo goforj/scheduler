@@ -30,7 +30,7 @@ require (
 	github.com/yuin/gopher-lua v1.1.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	goforj.dev/cache v0.7.0 // indirect
-	goforj.dev/cache/cachecore v0.7.0 // indirect
+	goforj.dev/cache/cachecore v0.10.2 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 )
 
