@@ -26,7 +26,7 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
-	goforj.dev/cache/cachecore v0.7.0 // indirect
+	goforj.dev/cache/cachecore v0.10.2 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 )
 
